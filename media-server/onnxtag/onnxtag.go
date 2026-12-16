@@ -241,7 +241,20 @@ func ClassifyImage(modelPath, imagePath string, opts Options) ([]string, error) 
 func scoresToTags(scores []float32, opts Options) []string {
 	// wd-style postprocessing if category indices are provided
 	if (len(opts.GeneralIndices) > 0 || len(opts.CharacterIndices) > 0) && len(opts.Labels) > 0 {
-		// Characters first
+		// Rating first: always emit exactly one rating tag — the highest-scoring
+		// rating class, no threshold (mirrors wd-tagger, which always reports a
+		// rating regardless of confidence).
+		ratingIdx := -1
+		for _, idx := range opts.RatingIndices {
+			if idx < 0 || idx >= len(scores) || idx >= len(opts.Labels) {
+				continue
+			}
+			if ratingIdx == -1 || scores[idx] > scores[ratingIdx] {
+				ratingIdx = idx
+			}
+		}
+
+		// Characters next
 		characters := make([]scoredIndex, 0, len(opts.CharacterIndices))
 		for _, idx := range opts.CharacterIndices {
 			if idx >= 0 && idx < len(scores) {
@@ -252,7 +265,7 @@ func scoresToTags(scores []float32, opts Options) []string {
 		}
 		sort.Slice(characters, func(i, j int) bool { return characters[i].Score > characters[j].Score })
 
-		// General next
+		// General last
 		general := make([]scoredIndex, 0, len(opts.GeneralIndices))
 		for _, idx := range opts.GeneralIndices {
 			if idx >= 0 && idx < len(scores) {
@@ -263,8 +276,11 @@ func scoresToTags(scores []float32, opts Options) []string {
 		}
 		sort.Slice(general, func(i, j int) bool { return general[i].Score > general[j].Score })
 
-		// Concatenate characters then general, include scores
-		out := make([]string, 0, len(characters)+len(general))
+		// Concatenate rating, then characters, then general, include scores
+		out := make([]string, 0, 1+len(characters)+len(general))
+		if ratingIdx >= 0 {
+			out = append(out, fmt.Sprintf("%s:%.5f", opts.Labels[ratingIdx], scores[ratingIdx]))
+		}
 		for _, ci := range characters {
 			name := opts.Labels[ci.Index]
 			out = append(out, fmt.Sprintf("%s:%.5f", name, ci.Score))
