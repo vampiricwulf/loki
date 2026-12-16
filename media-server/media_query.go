@@ -59,15 +59,30 @@ const baseColumns = "media.path, media.elo, media.height, media.width"
 // Tag columns are NULL for category-driven / no-tag queries. battles rides at
 // the end (battle-mode pairing needs per-item match counts); every consumer
 // of these column lists joins `media`.
-const nullTagCols = "NULL AS weight, NULL AS tag_label, NULL AS time_stamp, NULL AS created_at, " +
+const nullTagCols = "NULL AS weight, NULL AS tag_label, NULL AS time_stamp, COALESCE(media.mtime, 0) AS created_at, " +
 	"media.battles AS battles"
+
+// mtimeMsSQL is the expression every media-item query emits into the
+// created_at slot, which the item JSON sends to the viewer as mtimeMs (its
+// date sort key): the file's recorded modification time, falling back for
+// rows that don't have one yet to when the matched tag was applied, else 0.
+// mediaAlias names the joined media table, createdAt the tag row's column.
+//
+// Tag rows carry created_at in Unix seconds when written by this server and
+// in milliseconds when written by the desktop app, so the fallback is brought
+// to ms either way — otherwise an unstamped row would land in 1970 next to
+// real mtimes (anything under 1e11 can only be seconds: as ms it is 1973).
+func mtimeMsSQL(mediaAlias, createdAt string) string {
+	return "COALESCE(" + mediaAlias + ".mtime, CASE WHEN " + createdAt + " < 100000000000 THEN " +
+		createdAt + " * 1000 ELSE " + createdAt + " END, 0)"
+}
 
 // Aliased column list for the index-driven paths, matching the TS builder so
 // the handler scans the same 9 columns by position regardless of path:
 // path, elo, height, width, weight, tag_label, time_stamp, created_at, battles.
-const drivenColumns = "mtcw.media_path AS path, media.elo AS elo, media.height AS height, " +
+var drivenColumns = "mtcw.media_path AS path, media.elo AS elo, media.height AS height, " +
 	"media.width AS width, mtcw.weight AS weight, mtcw.tag_label AS tag_label, " +
-	"mtcw.time_stamp AS time_stamp, mtcw.created_at AS created_at, media.battles AS battles"
+	"mtcw.time_stamp AS time_stamp, " + mtimeMsSQL("media", "mtcw.created_at") + " AS created_at, media.battles AS battles"
 
 func clauseFor(p Predicate, params *[]any) string {
 	like := "%" + p.Value + "%"
@@ -223,7 +238,7 @@ func mediaScan(valid []Predicate, connectors []string) (string, []any) {
 	var selectClause string
 	if primaryTag != "" {
 		selectClause = "SELECT " + baseColumns +
-			", mtcw.weight AS weight, mtcw.tag_label AS tag_label, mtcw.time_stamp AS time_stamp, mtcw.created_at AS created_at" +
+			", mtcw.weight AS weight, mtcw.tag_label AS tag_label, mtcw.time_stamp AS time_stamp, " + mtimeMsSQL("media", "mtcw.created_at") + " AS created_at" +
 			", media.battles AS battles" +
 			" FROM media LEFT JOIN media_tag_by_category mtcw ON mtcw.media_path = media.path AND mtcw.tag_label = ?"
 		params = append(params, primaryTag)

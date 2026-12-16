@@ -345,3 +345,44 @@ func TestSortItemsByScore(t *testing.T) {
 		}
 	}
 }
+
+// The mtimeMs slot prefers the file's recorded mtime; without one it falls
+// back to the tag's created_at brought to milliseconds, whichever unit the
+// row was written in (seconds by this server, ms by the desktop app).
+func TestMtimeMsSQLFallbackUnits(t *testing.T) {
+	db := setupTestDB(t)
+	defer db.Close()
+	for _, s := range []string{
+		`INSERT INTO media (path, mtime) VALUES ('stamped', 1700000000123), ('sec', NULL), ('ms', NULL), ('untagged', NULL)`,
+		`INSERT INTO media_tag_by_category (media_path, tag_label, category_label, time_stamp, created_at) VALUES
+			('stamped', 't', 'c', 0, 1600000000),
+			('sec', 't', 'c', 0, 1600000000),
+			('ms', 't', 'c', 0, 1600000000456)`,
+	} {
+		if _, err := db.Exec(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := db.Query(`SELECT m.path, ` + mtimeMsSQL("m", "mtbc.created_at") + `
+		FROM media m LEFT JOIN media_tag_by_category mtbc ON mtbc.media_path = m.path AND mtbc.tag_label = 't'
+		WHERE m.path IN ('stamped', 'sec', 'ms', 'untagged')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]int64{}
+	for rows.Next() {
+		var p string
+		var v int64
+		if err := rows.Scan(&p, &v); err != nil {
+			t.Fatal(err)
+		}
+		got[p] = v
+	}
+	want := map[string]int64{"stamped": 1700000000123, "sec": 1600000000000, "ms": 1600000000456, "untagged": 0}
+	for p, w := range want {
+		if got[p] != w {
+			t.Errorf("%s: mtimeMs = %d; want %d", p, got[p], w)
+		}
+	}
+}

@@ -222,7 +222,7 @@ func lokiMediaHandler(deps *Dependencies) http.HandlerFunc {
 			// No tags: return all media with full item fields
 			rows, err := deps.DB.QueryContext(r.Context(), `
 				SELECT m.path, '' AS tag_label, '' AS category_label,
-					0 AS weight, 0 AS time_stamp, 0 AS created_at,
+					0 AS weight, 0 AS time_stamp, COALESCE(m.mtime, 0) AS created_at,
 					m.height, m.width, m.elo, m.battles
 				FROM media m ORDER BY m.path`)
 			if err != nil {
@@ -252,7 +252,7 @@ func lokiMediaHandler(deps *Dependencies) http.HandlerFunc {
 		if mode == "EXCLUSIVE" {
 			query = fmt.Sprintf(`
 				SELECT mtbc.media_path, mtbc.tag_label, mtbc.category_label,
-					mtbc.weight, mtbc.time_stamp, mtbc.created_at,
+					mtbc.weight, mtbc.time_stamp, `+mtimeMsSQL("m", "mtbc.created_at")+` AS created_at,
 					m.height, m.width, m.elo, m.battles
 				FROM media_tag_by_category mtbc
 				LEFT JOIN media m ON m.path = mtbc.media_path
@@ -264,7 +264,7 @@ func lokiMediaHandler(deps *Dependencies) http.HandlerFunc {
 		} else {
 			query = fmt.Sprintf(`
 				SELECT mtbc.media_path, mtbc.tag_label, mtbc.category_label,
-					mtbc.weight, mtbc.time_stamp, mtbc.created_at,
+					mtbc.weight, mtbc.time_stamp, `+mtimeMsSQL("m", "mtbc.created_at")+` AS created_at,
 					m.height, m.width, m.elo, m.battles
 				FROM media_tag_by_category mtbc
 				LEFT JOIN media m ON m.path = mtbc.media_path
@@ -291,7 +291,7 @@ func lokiMediaSearchHandler(deps *Dependencies) http.HandlerFunc {
 		}
 
 		query := `SELECT m.path, '' AS tag_label, '' AS category_label,
-			0 AS weight, 0 AS time_stamp, 0 AS created_at,
+			0 AS weight, 0 AS time_stamp, COALESCE(m.mtime, 0) AS created_at,
 			m.height, m.width, m.elo, m.battles
 			FROM media m WHERE m.description LIKE ? ORDER BY m.path`
 		rows, err := deps.DB.QueryContext(r.Context(), query, "%"+req.Description+"%")

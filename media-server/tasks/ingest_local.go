@@ -25,8 +25,9 @@ func ingestLocalTask(j *jobqueue.Job, q *jobqueue.Queue, mu *sync.Mutex) error {
 
 // scannedFile is one media file emitted by the streaming scanner.
 type scannedFile struct {
-	path string
-	size int64
+	path    string
+	size    int64
+	mtimeMs int64 // last-modified time, ms since the epoch; 0 = unknown
 }
 
 // scanState is shared between the walker goroutine and the ingest loop so
@@ -188,7 +189,7 @@ scanLoop:
 				existingCount++
 				continue
 			}
-			if err := batch.Add(f.path, f.size); err != nil {
+			if err := batch.Add(f.path, f.size, f.mtimeMs); err != nil {
 				return fail(fmt.Sprintf("Error inserting %s", f.path), err)
 			}
 			insertedFiles = append(insertedFiles, f.path)
@@ -274,6 +275,7 @@ func ensureMediaTableSchema(db *sql.DB) error {
 	}
 	_, _ = db.Exec(`ALTER TABLE media ADD COLUMN width INTEGER;`)
 	_, _ = db.Exec(`ALTER TABLE media ADD COLUMN height INTEGER;`)
+	_, _ = db.Exec(`ALTER TABLE media ADD COLUMN mtime INTEGER;`)
 	return nil
 }
 
@@ -311,16 +313,16 @@ func streamMediaFiles(ctx context.Context, dir string, recursive bool, out chan<
 		if abs, absErr := filepath.Abs(path); absErr == nil {
 			p = filepath.FromSlash(abs)
 		}
-		var size int64
+		var size, mtimeMs int64
 		if d.Type()&fs.ModeSymlink != 0 {
 			if fi, statErr := os.Stat(path); statErr == nil {
-				size = fi.Size()
+				size, mtimeMs = fi.Size(), fi.ModTime().UnixMilli()
 			}
 		} else if fi, infoErr := d.Info(); infoErr == nil {
-			size = fi.Size()
+			size, mtimeMs = fi.Size(), fi.ModTime().UnixMilli()
 		}
 		select {
-		case out <- scannedFile{path: p, size: size}:
+		case out <- scannedFile{path: p, size: size, mtimeMs: mtimeMs}:
 			return nil
 		case <-ctx.Done():
 			return ctx.Err()
@@ -355,12 +357,21 @@ func getExistingMediaPaths(db *sql.DB, dirPath string) (map[string]struct{}, err
 	return result, nil
 }
 
-// mediaInsertSQL is the shared upsert for media rows. Existing rows are left
-// alone except for size, which is backfilled when a real size is now known
-// and the stored one is NULL/0 (older S3 ingests never set it).
-const mediaInsertSQL = `INSERT INTO media (path, size) VALUES (?, ?)
-	ON CONFLICT(path) DO UPDATE SET size = excluded.size
-	WHERE excluded.size > 0 AND (media.size IS NULL OR media.size = 0)`
+// MediaUpsertSQL is the shared upsert for media rows; parameters are path,
+// size, mtime (ms since the epoch, 0 = unknown, stored as NULL). Existing rows
+// are left alone except for two columns, each judged on its own so a value
+// that is unknown this time never clobbers a stored one:
+//   - size is backfilled when a real size is now known and the stored one is
+//     NULL/0 (older S3 ingests never set it);
+//   - mtime follows the file: set when missing, and refreshed when the file
+//     has been modified since, so the viewer's date sort stays true.
+const MediaUpsertSQL = `INSERT INTO media (path, size, mtime) VALUES (?, ?, NULLIF(?, 0))
+	ON CONFLICT(path) DO UPDATE SET
+		size = CASE WHEN excluded.size > 0 AND (media.size IS NULL OR media.size = 0)
+			THEN excluded.size ELSE media.size END,
+		mtime = COALESCE(excluded.mtime, media.mtime)
+	WHERE (excluded.size > 0 AND (media.size IS NULL OR media.size = 0))
+		OR (excluded.mtime IS NOT NULL AND media.mtime IS NOT excluded.mtime)`
 
 // mediaInsertBatchSize bounds how many rows share one transaction. Small
 // enough that a batch commits well inside the heartbeat interval (so streamed
@@ -382,20 +393,20 @@ func newMediaInsertBatch(db *sql.DB) *mediaInsertBatch {
 	return &mediaInsertBatch{db: db}
 }
 
-func (b *mediaInsertBatch) Add(path string, size int64) error {
+func (b *mediaInsertBatch) Add(path string, size, mtimeMs int64) error {
 	if b.tx == nil {
 		tx, err := b.db.Begin()
 		if err != nil {
 			return err
 		}
-		stmt, err := tx.Prepare(mediaInsertSQL)
+		stmt, err := tx.Prepare(MediaUpsertSQL)
 		if err != nil {
 			_ = tx.Rollback()
 			return err
 		}
 		b.tx, b.stmt = tx, stmt
 	}
-	res, err := b.stmt.Exec(path, size)
+	res, err := b.stmt.Exec(path, size, mtimeMs)
 	if err != nil {
 		return err
 	}
@@ -437,9 +448,18 @@ func (b *mediaInsertBatch) Discard() {
 }
 
 // insertMediaRecord inserts a basic media record into the database in its own
-// transaction. Batch callers should use mediaInsertBatch instead.
+// transaction. Batch callers should use mediaInsertBatch instead. The mtime is
+// read off the file here (callers register a file they just wrote or
+// downloaded); a path that isn't a local file is stamped later, on browse or
+// by the Modified Time op.
 func insertMediaRecord(db *sql.DB, path string, size int64) error {
-	res, err := db.Exec(mediaInsertSQL, path, size)
+	var mtimeMs int64
+	if !strings.HasPrefix(path, "s3://") {
+		if fi, statErr := os.Stat(path); statErr == nil {
+			mtimeMs = fi.ModTime().UnixMilli()
+		}
+	}
+	res, err := db.Exec(MediaUpsertSQL, path, size, mtimeMs)
 	if err == nil {
 		// A new media row enters the swipe pool (the sampler universe is the
 		// media table). Cheap flag set; skipped for no-op upserts.

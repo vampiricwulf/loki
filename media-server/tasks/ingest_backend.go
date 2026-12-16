@@ -127,7 +127,7 @@ func ingestBackendTaskWithOptions(j *jobqueue.Job, q *jobqueue.Queue, _ *sync.Mu
 		default:
 		}
 
-		if err := batch.Add(f.Path, f.Size); err != nil {
+		if err := batch.Add(f.Path, f.Size, int64(f.MtimeMs)); err != nil {
 			_, _ = batch.Flush()
 			q.PushJobStdout(j.ID, fmt.Sprintf("Error inserting %s: %v", f.Path, err))
 			if len(insertedFiles) > 0 {
