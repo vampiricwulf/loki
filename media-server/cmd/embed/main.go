@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/base64"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -308,7 +309,13 @@ func runServe(modelPath string, opts onnxtag.Options, dim int, pooling, provider
 		}
 		vec, err := emb.Embed(path)
 		if err != nil {
-			fmt.Fprintln(out, "ERR "+strings.ReplaceAll(err.Error(), "\n", " "))
+			line := strings.ReplaceAll(err.Error(), "\n", " ")
+			if errors.Is(err, onnxtag.ErrUndecodable) {
+				// Undecodable file: a skip, not a failure.
+				fmt.Fprintln(out, "SKIP "+line)
+			} else {
+				fmt.Fprintln(out, "ERR "+line)
+			}
 			out.Flush()
 			continue
 		}

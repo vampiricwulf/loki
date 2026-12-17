@@ -139,10 +139,13 @@ func runFFmpegSingleFrame(ctx context.Context, videoPath, outputPath string, see
 	// ffmpeg exits 0 even when the seek lands past the last frame and nothing is
 	// written, so verify the output exists.
 	if _, statErr := os.Stat(outputPath); statErr != nil {
-		return fmt.Errorf("ffmpeg completed but output file not found (seek=%.2fs): %w", seekTime, statErr)
+		return fmt.Errorf("%w (seek=%.2fs): %w", errNoFrame, seekTime, statErr)
 	}
 	return nil
 }
+
+// errNoFrame is runFFmpegSingleFrame's "ffmpeg exited 0 but wrote nothing".
+var errNoFrame = errors.New("ffmpeg completed but output file not found")
 
 // probeVideoDuration returns the container duration in seconds from a
 // header-only ffprobe (no frame decoding), or 0 when it can't be determined.
