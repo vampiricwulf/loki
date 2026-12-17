@@ -15,15 +15,29 @@ const BASE_COLUMNS = 'media.path, media.elo, media.height, media.width';
 // battles rides at the end (battle-mode pairing needs per-item match counts);
 // every consumer of these column lists joins `media`.
 const NULL_TAG_COLS =
-  'NULL AS weight, NULL AS tag_label, NULL AS time_stamp, NULL AS created_at, ' +
-  'media.battles AS battles';
+  'NULL AS weight, NULL AS tag_label, NULL AS time_stamp, ' +
+  'COALESCE(media.mtime, 0) AS created_at, media.battles AS battles';
+
+// The expression every media-item query emits into the created_at slot, which
+// becomes the item's mtimeMs (the date sort key): the file's recorded
+// modification time, falling back for rows without one to when the matched
+// tag was applied, else 0. Tag rows carry created_at in Unix seconds when the
+// media server wrote them and in ms when this app did, so the fallback is
+// brought to ms (anything under 1e11 can only be seconds). Mirrors mtimeMsSQL
+// in media-server/media_query.go.
+export function mtimeMsSQL(mediaAlias: string, createdAt: string): string {
+  return (
+    `COALESCE(${mediaAlias}.mtime, CASE WHEN ${createdAt} < 100000000000 ` +
+    `THEN ${createdAt} * 1000 ELSE ${createdAt} END, 0)`
+  );
+}
 
 // Columns when the query is DRIVEN from media_tag_by_category (mtcw), surfacing
 // the per-assignment weight/tag/timestamp.
 const DRIVEN_TAG_COLUMNS =
   'mtcw.media_path AS path, media.elo AS elo, media.height AS height, ' +
   'media.width AS width, mtcw.weight AS weight, mtcw.tag_label AS tag_label, ' +
-  'mtcw.time_stamp AS time_stamp, mtcw.created_at AS created_at, ' +
+  `mtcw.time_stamp AS time_stamp, ${mtimeMsSQL('media', 'mtcw.created_at')} AS created_at, ` +
   'media.battles AS battles';
 
 function clauseFor(p: Predicate, params: string[]): string {
@@ -143,7 +157,7 @@ function mediaScan(
   if (primaryTag) {
     select =
       `SELECT ${BASE_COLUMNS}, mtcw.weight AS weight, mtcw.tag_label AS tag_label, ` +
-      `mtcw.time_stamp AS time_stamp, mtcw.created_at AS created_at, ` +
+      `mtcw.time_stamp AS time_stamp, ${mtimeMsSQL('media', 'mtcw.created_at')} AS created_at, ` +
       `media.battles AS battles ` +
       `FROM media LEFT JOIN media_tag_by_category mtcw ` +
       `ON mtcw.media_path = media.path AND mtcw.tag_label = ?`;

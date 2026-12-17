@@ -8,7 +8,7 @@ import { getFileType } from '../file-types';
 import { IpcMainInvokeEvent, shell } from 'electron';
 import fs from 'fs';
 import { isNetworkPath } from './network-drive-cache';
-import { buildMediaQuery, FilteringMode } from './query-sql';
+import { buildMediaQuery, FilteringMode, mtimeMsSQL } from './query-sql';
 import { runMediaQuery } from './media-query-lanes';
 import type { Predicate } from '../renderer/query/types';
 
@@ -380,7 +380,10 @@ const loadMediaByQuery =
 const loadMediaByTags =
   (db: Database) => async (_: IpcMainInvokeEvent, args: LoadMediaInput) => {
     const tableName = 'media_tag_by_category';
-    let sql = `SELECT mtc.media_path, mtc.tag_label, mtc.category_label, mtc.weight, mtc.time_stamp, mtc.created_at, m.height, m.width, m.elo, m.battles FROM ${tableName} mtc left join media m on m.path = mtc.media_path`;
+    let sql = `SELECT mtc.media_path, mtc.tag_label, mtc.category_label, mtc.weight, mtc.time_stamp, ${mtimeMsSQL(
+      'm',
+      'mtc.created_at'
+    )} AS created_at, m.height, m.width, m.elo, m.battles FROM ${tableName} mtc left join media m on m.path = mtc.media_path`;
     const tags = args[0];
     const mode = args[1];
     const params: string[] = [];

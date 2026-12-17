@@ -8,9 +8,35 @@ describe('buildMediaQuery', () => {
   it('returns base query with no predicates', () => {
     const { sql, params } = buildMediaQuery([], 'AND');
     expect(norm(sql)).toBe(
-      norm('SELECT media.path, media.elo, media.height, media.width, NULL AS weight, NULL AS tag_label, NULL AS time_stamp, NULL AS created_at, media.battles AS battles FROM media')
+      norm('SELECT media.path, media.elo, media.height, media.width, NULL AS weight, NULL AS tag_label, NULL AS time_stamp, COALESCE(media.mtime, 0) AS created_at, media.battles AS battles FROM media')
     );
     expect(params).toEqual([]);
+  });
+
+  // The created_at slot is the date sort key (mtimeMs): the file's recorded
+  // mtime, else the tag's created_at brought to ms. Mirrors mtimeMsSQL in
+  // media-server/media_query.go.
+  const MTIME_MS =
+    'COALESCE(media.mtime, CASE WHEN mtcw.created_at < 100000000000 THEN mtcw.created_at * 1000 ELSE mtcw.created_at END, 0) AS created_at';
+
+  it('sends the file mtime as the date on the tag-driven path', () => {
+    const { sql } = buildMediaQuery(
+      [{ type: 'tag', value: 'portrait', exclude: false }],
+      'AND'
+    );
+    expect(norm(sql)).toContain(MTIME_MS);
+  });
+
+  it('sends the file mtime as the date on the media-scan path', () => {
+    const { sql } = buildMediaQuery(
+      [
+        { type: 'tag', value: 'portrait', exclude: false },
+        { type: 'path', value: 'x', exclude: false, join: 'OR' },
+      ],
+      'AND'
+    );
+    expect(sql).toContain('FROM media LEFT JOIN media_tag_by_category mtcw');
+    expect(norm(sql)).toContain(MTIME_MS);
   });
 
   it('drives a single include-tag query from the indexed tag table (no media scan)', () => {
