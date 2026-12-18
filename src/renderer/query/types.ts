@@ -121,7 +121,11 @@ export const EMPTY_QUERY: Query = { predicates: [] };
 
 // Stable identity for a predicate, used for dedupe and React keys.
 export function predicateKey(p: Predicate): string {
-  return `${p.exclude ? '-' : ''}${p.type}:${p.value}`;
+  let op = '';
+  if (p.exclude) op = '-';
+  else if (p.any) op = '~';
+  const namespace = p.namespace ? `${p.namespace.toLowerCase()}:` : '';
+  return `${op}${p.type}:${namespace}${p.value}`;
 }
 
 export function queryIsEmpty(q: Query): boolean {
