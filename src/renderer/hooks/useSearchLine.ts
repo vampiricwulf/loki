@@ -111,6 +111,11 @@ export function useSearchLine(libraryService: any) {
       if (getDraft() !== typed) return;
     }
     const next = queryFromLine(line.text, query);
+    if (next.predicates.length === 0 && query.predicates.length === 0) {
+      // No search before or after: running it would only reload the folder.
+      discardDraft();
+      return;
+    }
     libraryService.send({ type: 'APPLY_QUERY_STATE', data: next });
     // Nothing will load that could settle an empty line.
     if (next.predicates.length === 0) discardDraft();

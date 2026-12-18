@@ -285,6 +285,15 @@ it('closing the palette drops text that was not run', async () => {
   expect(input().value).toBe('');
 });
 
+it('a line with nothing to search for leaves a folder as it is', async () => {
+  await open();
+  await type('-');
+  key('Enter');
+  await settle();
+  expect(ran()).toEqual([]);
+  expect(input().value).toBe('');
+});
+
 it('waits for the tag list before running an exact tag', async () => {
   setLineContext(undefined, undefined);
   let release: (v: unknown) => void = () => undefined;
