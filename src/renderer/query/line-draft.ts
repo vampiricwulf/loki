@@ -192,7 +192,13 @@ export function clickTag(query: Query, label: string, mode: string): Query {
   const next = queryFromLine(shown.text, query);
   // Typed exactly that tag without running it: the click runs it, rather than
   // toggling off something that was never on.
-  const isActive = (q: Query) => tagsFromQuery(q).includes(label);
+  const isActive = (q: Query) =>
+    tagsFromQuery(q).includes(label) ||
+    // Before the tags have loaded no typed name is known to be one.
+    (!context.ready &&
+      q.predicates.some(
+        (p) => p.unresolved && !p.exclude && fold(p.value) === fold(label)
+      ));
   if (isActive(next) && !isActive(query) && mode !== 'EXCLUSIVE') return next;
   return applyTagClick(mode === 'EXCLUSIVE' ? query : next, label, mode);
 }

@@ -120,6 +120,13 @@ describe('clicking a tag', () => {
     expect(click(query, 'b', 'EXCLUSIVE')).toBe('b$');
   });
 
+  it('does not remove it before the tags have loaded either', () => {
+    setLineContext(undefined, undefined);
+    const query = q('');
+    type(query, 'long_hair$');
+    expect(clickTag(query, 'long hair', 'AND').predicates).toHaveLength(1);
+  });
+
   it.each([
     ['a$ lon', 'AND', 'a$ "long hair$"'],
     ['a$ lon', 'EXCLUSIVE', 'a$ "long hair$"'],
