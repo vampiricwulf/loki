@@ -17,6 +17,8 @@ See **[FORK_CHANGES.md](FORK_CHANGES.md)** for the full guide: commit hashes, wh
 | Date sort uses the file's modified time | A new `media.mtime` column, used by the viewer and server date sort, the File Info card and the Media Browser |
 | Workflow improvements | Every task has **run after** / **run next** sockets, an example Library Refresh workflow, and a Run a Workflow panel on the Home page |
 | A typed search line | The viewer's search box takes a line with E-Hentai's operators (`"long hair" -comic ~cat$ ~dog$ people:anna`) and suggests tags while you type |
+| Faster library searches | First searches on a large library take a second or three instead of 7 to 44. Small libraries get this at start-up, large ones from a **Speed Up Searches** job |
+| Tests leave your own logs alone | Running the server's tests no longer adds entries to the developer's own query log and workflow runs |
 
 ![Run a Workflow panel on the Home page](docs/fork/home-run-workflow.png)
 

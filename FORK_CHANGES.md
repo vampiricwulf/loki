@@ -14,7 +14,9 @@ The version in `package.json` is the same as upstream's (2.40.0), and the fork d
 | 4 | [Corrupt files are skipped, not retried forever](#4-corrupt-files-are-skipped-not-retried-forever) | tagger, embed, faces workers | `162fab9` (needs 3) | medium |
 | 5 | [Date sort uses the file's real modified time](#5-date-sort-uses-the-files-real-modified-time) | server, viewer, web UI | `4d27acc` `2fa534b` `18b584e` `caa36a8` `8dca9af` | large |
 | 6 | [Workflow ordering, examples, and running from Home](#6-workflow-ordering-examples-and-running-from-home) | workflow editor, Home page | `94004f6` `fc7db26` `13834ed` `a4e7f08` | medium |
-| 7 | [A typed search line](#7-a-typed-search-line) | viewer, server | `76c5648` `1865476` `471496a` `edd6ce5` `9b15f4a` (needs `4d27acc` and `2fa534b` from 5) | large |
+| 7 | [A typed search line](#7-a-typed-search-line) | viewer, server | `76c5648` `1865476` `471496a` `edd6ce5` `9b15f4a` `1199373` `342518c` `76384f6` `a7b951d` `2af43d5` `a9a3c4b` `023efde` `6cbdd43` (needs `4d27acc` and `2fa534b` from 5) | large |
+| 8 | [Faster library searches](#8-faster-library-searches) | server, viewer | `90a2009` `a428d52` (needs 7) | medium |
+| 9 | [Tests leave your own logs alone](#9-tests-leave-your-own-logs-alone) | server tests | `c7c5a61` | small |
 
 Each commit makes one change. The history is a straight line on top of upstream `master`:
 
@@ -40,6 +42,17 @@ gitGraph
   commit id: "471496a line jobs"
   commit id: "edd6ce5 parser"
   commit id: "9b15f4a search line"
+  commit id: "c7c5a61 test logs"
+  commit id: "90a2009 search indexes"
+  commit id: "a428d52 spare indexes"
+  commit id: "1199373 tag gaps"
+  commit id: "342518c similarity jobs"
+  commit id: "76384f6 curly quotes"
+  commit id: "a7b951d old searches"
+  commit id: "2af43d5 early click"
+  commit id: "a9a3c4b late click"
+  commit id: "023efde empty line"
+  commit id: "6cbdd43 in: values"
 ```
 
 ### Taking everything
@@ -47,7 +60,7 @@ gitGraph
 ```bash
 git remote add wulf https://github.com/vampiricwulf/loki.git
 git fetch wulf
-git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a
+git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43
 ```
 
 The result is the same as this fork's `master`, apart from this guide and the README.
@@ -60,7 +73,7 @@ Use that feature's commits from the table, in the order shown. For example, to t
 git cherry-pick -x 94004f6 fc7db26 13834ed a4e7f08
 ```
 
-Within a group the commits build on each other, so take the whole group or a prefix of it. In feature 5, `4d27acc` is the base and the other four add to it. In feature 6, `94004f6` is the base. Feature 7 needs the first two commits of feature 5, because its queries return the modified time. `1865476` is a separate fix that can be taken alone. Feature 4 needs feature 3: without it, `.m4v` and `.avif` files would be skipped for good instead of tagged.
+Within a group the commits build on each other, so take the whole group or a prefix of it. In feature 5, `4d27acc` is the base and the other four add to it. In feature 6, `94004f6` is the base. Feature 7 needs the first two commits of feature 5, because its queries return the modified time. `1865476` is a separate fix that can be taken alone. The commits of feature 7 after `9b15f4a` are fixes to it. Each applies on its own after `9b15f4a`, except that `342518c` needs `1199373`, and `6cbdd43` needs the ones before it. Feature 8 needs feature 7, whose recorded queries its tests check; `a428d52` needs `90a2009`. Feature 4 needs feature 3: without it, `.m4v` and `.avif` files would be skipped for good instead of tagged.
 
 The ONNX workers (`cmd/onnxtag`, `cmd/embed`) are built separately from the server. Features 1 and 4 change them, so they need rebuilding with `media-server/scripts/fetch-bundled-deps.{ps1,sh}` as well as the server.
 
@@ -193,7 +206,7 @@ The example's Process step includes the `mtime` op from feature 5. Without featu
 
 ## 7. A typed search line
 
-Commits `76c5648` (queries), `1865476` (orientation in jobs), `471496a` (jobs), `edd6ce5` (parser) and `9b15f4a` (search box).
+Commits `76c5648` (queries), `1865476` (orientation in jobs), `471496a` (jobs), `edd6ce5` (parser) and `9b15f4a` (search box), then the fixes listed at the end of this section.
 
 The search box in the command palette and the taxonomy sidebar is now one line of text with E-Hentai's search operators. The line is the whole search; only similarity searches (find similar, search by meaning, screen clip, face) are still chips beside it.
 
@@ -223,7 +236,49 @@ The search box in the command palette and the taxonomy sidebar is now one line o
 
 **`471496a`: jobs on a line search** carry it as one `line:"…"` condition. An older server would ignore that condition and run on the whole library, so the server now lists `line-search` under `features` in `GET /health`, and the viewer refuses to send such a job without it. Update the server along with the viewer. The last commit also routes tags containing `*` or `%` through this condition, so those only match literally in jobs once it is in.
 
-A plain word also looks at every file name, so it is slower than an exact tag on a large library. On a library of several hundred thousand files, one such search took 11.4 seconds the first time and 1.5 seconds after that.
+A plain word also looks at every file name, so it is slower than an exact tag on a large library. Feature 8 makes both much faster.
+
+**Fixes after that:**
+
+| Commit | What it fixes |
+|---|---|
+| `1199373` | "Tags (fill gaps)" on a search skipped files with three or more tags, unless the search had a plain tag in it. It now covers every file shown. |
+| `342518c` | A right-click job on a similarity search left the similarity out, so it ran on files the search didn't show. It now gets the list of files shown, and is refused while the search is still running. |
+| `76384f6` | A tag with curly quotes in its name can be searched exactly: inside straight quotes they are part of the name. |
+| `a7b951d` | An old saved search like (a or b) and c no longer says it was changed, as its line means the same. |
+| `2af43d5` | Clicking a tag that was typed but not run, before the tag list had loaded, searched it twice. |
+| `a9a3c4b` | A suggestion clicked just after the caret moved could replace more than the term at the caret. |
+| `023efde` | Running a line with nothing to search for, such as a lone `-`, reloaded the folder. |
+| `6cbdd43` | `in:` suggests categories and `orientation:` suggests shapes. |
+
+## 8. Faster library searches
+
+Commits `90a2009` (indexes and job) and `a428d52` (indexes that are no longer needed).
+
+The tag index held only tag names, so a search read one row from a random place in the file for every match. Two indexes now hold every column a search reads: `idx_media_list` on `media` and `idx_mtbc_tag_files` on `media_tag_by_category`. This is item 1 of `docs/perf-audit-todo.md`, which also asked for this not to happen by itself on a large library.
+
+Measured on a copy of a large library, with the disk cache emptied for the first search:
+
+| Search | First, before | First, after | Repeated, before | Repeated, after |
+|---|---|---|---|---|
+| `ribbon` | 10.6 s | 0.57 s | 1.5 s | 0.43 s |
+| `"long hair" smile` | 43.5 s | 1.19 s | 4.1 s | 0.88 s |
+| `smile$` | 24.1 s | 2.87 s | 1.6 s | 0.42 s |
+| `smile$ ribbon` | 28.8 s | 2.06 s | 2.3 s | 0.37 s |
+| `-comic` | 7.4 s | 0.98 s | 1.5 s | 0.84 s |
+
+The web sidebar's tag count went from 28.3 s to 0.06 s for a first count. The searches returned the same number of rows before and after.
+
+- **Small libraries** (up to 1,000,000 tag assignments and 200,000 files) get the indexes when the viewer or server starts.
+- **Larger ones** get them from a new job, **Speed Up Searches** (`search-indexes`), run once. On the copy it took about 3.5 minutes. Searches keep working meanwhile, but edits in the viewer can fail with "database is locked".
+- **The job runs alone.** It waits until no other job is running, and none starts beside it, because their writes would fail. Until it ends, the queue keeps its own changes in memory and then saves them. This is a new `exclusive` resource in `jobqueue`, which other jobs could use.
+- A large library used only with the viewer stays as it was: the job needs the server.
+
+**`a428d52`** drops five indexes that repeat the start of another one: `idx_mtc_tag_label`, `idx_mtbc_tag_label`, `idx_mtc_media_path`, `idx_mtbc_media_path` and `idx_media_path`. On the copy they took more space than the new ones add. The file itself doesn't shrink, but SQLite reuses the space. An older viewer or server creates some of them again when it opens the library, so update both before running the job.
+
+## 9. Tests leave your own logs alone
+
+Commit `c7c5a61`. Running the Go tests added entries to the developer's real `query-log.jsonl` and `workflow-runs.json`. The query log is now off in tests, and workflow runs go to a temporary folder. Both files also follow `LOWKEY_CONFIG_PATH`, so a second server started beside the main one keeps its own.
 
 ---
 
