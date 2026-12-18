@@ -75,7 +75,7 @@ export function buildLegacyQuery(
 }
 
 // Types the server resolves through the embedding index. They have no job-query
-// form and are left out of job queries.
+// form: a job on such a search gets the files it lists (see hasSimilarity).
 const SIMILARITY_TYPES = new Set<Predicate['type']>([
   'similar',
   'visual',
@@ -83,8 +83,13 @@ const SIMILARITY_TYPES = new Set<Predicate['type']>([
   'face',
 ]);
 
+/** Whether a job can only be given this search as the list of its files. */
+export function hasSimilarity(predicates: Predicate[]): boolean {
+  return predicates.some((p) => p.value && SIMILARITY_TYPES.has(p.type));
+}
+
 /** Predicates a job query can carry. */
-export function jobPredicates(predicates: Predicate[]): Predicate[] {
+function jobPredicates(predicates: Predicate[]): Predicate[] {
   return predicates.filter((p) => p.value && !SIMILARITY_TYPES.has(p.type));
 }
 

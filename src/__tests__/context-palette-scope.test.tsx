@@ -22,6 +22,7 @@ if (typeof (AbortSignal as any).timeout !== 'function') {
 const mockSend = jest.fn();
 
 const mockContext: any = {};
+let mockSearching = false;
 
 const FILE = 'C:/media/a.jpg';
 
@@ -70,7 +71,10 @@ jest.mock('../renderer/state', () => {
     GlobalStateContext: React.createContext({
       libraryService: {
         send: mockSend,
-        getSnapshot: () => ({ context: mockContext, matches: () => false }),
+        getSnapshot: () => ({
+          context: mockContext,
+          matches: () => mockSearching,
+        }),
       },
     }),
   };
@@ -296,6 +300,73 @@ describe('context palette scope toggle', () => {
     expect(screen.queryByText('Entire library')).toBeNull();
     // ...and the file context still renders normally.
     expect(screen.getByText('1 file')).toBeTruthy();
+  });
+});
+
+// A similarity chip is ranked by the server's index and has no form in a job's
+// query. Leaving it out ran the job on every file the rest of the search
+// matches, or on the whole folder when the chip was the whole search.
+describe('jobs on a similarity search', () => {
+  const jobs = () =>
+    (global.fetch as jest.Mock).mock.calls
+      .filter(([url]) => String(url).endsWith('/create'))
+      .map(([, init]) => JSON.parse(init.body).input);
+
+  beforeEach(() => {
+    resetContext();
+    mockSearching = false;
+    mockSend.mockClear();
+    mockContext.contextPalette.target = { type: 'library' };
+    mockContext.contextPalette.selection = [];
+    mockContext.query.predicates = [
+      { type: 'tag', value: 'cats', exclude: false, join: 'AND' },
+      { type: 'visual', value: 'a red car', exclude: false, join: 'AND' },
+    ];
+    localStorage.setItem('loki.contextPalette.selectedTypes', '["Tags"]');
+    global.fetch = jest.fn((url: string) =>
+      String(url).endsWith('/create')
+        ? Promise.resolve({ ok: true, json: () => Promise.resolve({}) })
+        : Promise.reject(new Error('offline'))
+    ) as any;
+  });
+
+  const click = async (text: string | RegExp) => {
+    await act(async () => {
+      fireEvent.click(screen.getByText(text));
+    });
+  };
+
+  it('runs on exactly the files listed', async () => {
+    renderPalette();
+    expect(screen.getByText('2 filters selected')).toBeTruthy();
+    await click('Run');
+    expect(jobs()).toEqual([
+      'autotag "C:/media/a.jpg\nC:/media/b.jpg\nC:/media/c.jpg"',
+    ]);
+  });
+
+  it('does not start while the search is still running: the old files are listed', async () => {
+    mockSearching = true;
+    renderPalette();
+    await click('Run');
+    expect(jobs()).toEqual([]);
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'ADD_TOAST' })
+    );
+  });
+
+  it('does not start when the search found nothing', async () => {
+    mockContext.library = [];
+    renderPalette();
+    await click('Run');
+    expect(jobs()).toEqual([]);
+  });
+
+  it('a right-clicked tag still means every file with that tag', async () => {
+    mockContext.contextPalette.target = { type: 'tag', tag: 'dogs' };
+    renderPalette();
+    await click('Run');
+    expect(decodeQuery64(jobs()[0])).toBe('tag:"dogs"');
   });
 });
 

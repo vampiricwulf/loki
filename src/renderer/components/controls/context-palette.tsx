@@ -34,7 +34,7 @@ import {
   getDirFromInitialFile,
   buildLibraryPathQuery,
   buildJobQuery,
-  jobPredicates,
+  hasSimilarity,
   quoteValue,
 } from './context-query';
 import { groupSimilarPredicate } from '../../query/reducer';
@@ -202,7 +202,7 @@ function buildLabel(
       return `Category: ${target.category}`;
     case 'library': {
       const { predicates, initialFile } = libraryContext;
-      const n = jobPredicates(predicates).length;
+      const n = predicates.filter((p) => p.value).length;
       if (n > 0) {
         return `${n} filter${n !== 1 ? 's' : ''} selected`;
       }
@@ -775,6 +775,13 @@ export default function ContextPalette() {
   const isFolderContext =
     effectiveTarget.type === 'library' &&
     !predicates.some((p) => p.value);
+  // A search with a similarity chip has no job-query form, so its jobs get the
+  // files it lists, like a selection. Null when the job carries a query.
+  const listedPaths =
+    effectiveTarget.type === 'library' && hasSimilarity(predicates)
+      ? items.map((i) => i.path)
+      : null;
+  const jobPaths = hasSelection ? selection : listedPaths;
   const encodeQuery64 = (q: string) =>
     btoa(
       new TextEncoder()
@@ -782,6 +789,26 @@ export default function ContextPalette() {
         .reduce((s, b) => s + String.fromCharCode(b), '')
     );
   const query64 = encodeQuery64(queryString);
+  // The files on screen stand for the search only once it has finished: until
+  // then they are the previous search's.
+  const listedPathsReady = () => {
+    if (hasSelection || !listedPaths) return true;
+    const searching = ['runningQuery', 'loadingFromDB'].some((s) =>
+      libraryService.getSnapshot().matches({ library: s })
+    );
+    if (!searching && listedPaths.length > 0) return true;
+    libraryService.send({
+      type: 'ADD_TOAST',
+      data: {
+        type: 'info',
+        title: searching ? 'Still searching' : 'No files to run on',
+        message: searching
+          ? 'Try again when the search has finished.'
+          : 'This search found nothing.',
+      },
+    });
+    return false;
+  };
 
   // Visual/vector similarity search. With a discrete multi-selection it
   // searches for media most similar to the GROUP: one composite `similar`
@@ -945,8 +972,9 @@ export default function ContextPalette() {
   // merging or deleting anything, so it needs no confirmation click. Same
   // target-tail contract (selection list or the current query).
   const handleFindDuplicates = async () => {
-    const targetTail = hasSelection
-      ? `"${selection.join('\n')}"`
+    if (!listedPathsReady()) return;
+    const targetTail = jobPaths
+      ? `"${jobPaths.join('\n')}"`
       : `--query64=${query64}`;
     const input = `find-duplicates ${targetTail}`;
     try {
@@ -981,6 +1009,7 @@ export default function ContextPalette() {
     !!authToken &&
     (multiSelection || effectiveTarget.type !== 'file');
   const handleDedupe = async () => {
+    if (!listedPathsReady()) return;
     if (!dedupeArmed) {
       setDedupeArmed(true);
       window.setTimeout(() => setDedupeArmed(false), 4000);
@@ -989,8 +1018,8 @@ export default function ContextPalette() {
     setDedupeArmed(false);
     // Same tail contract as the generate jobs: the job target must be the
     // LAST token (the server takes the final token as the job input).
-    const targetTail = hasSelection
-      ? `"${selection.join('\n')}"`
+    const targetTail = jobPaths
+      ? `"${jobPaths.join('\n')}"`
       : `--query64=${query64}`;
     const input = `dedupe ${targetTail}`;
     try {
@@ -1316,7 +1345,7 @@ export default function ContextPalette() {
     const selected = METADATA_TYPES.filter((m) =>
       selectedTypes.includes(m.label)
     );
-    if (selected.length === 0) return;
+    if (selected.length === 0 || !listedPathsReady()) return;
     const mode = genMode;
     const overwrite = mode === 'all' ? ' --overwrite' : '';
 
@@ -1333,8 +1362,8 @@ export default function ContextPalette() {
     // The job target must be the LAST token (the server takes the final
     // ParseCommand token as the job input). An explicit selection is passed
     // as one quoted newline-joined path list; otherwise the query context.
-    const targetTail = hasSelection
-      ? `"${selection.join('\n')}"`
+    const targetTail = jobPaths
+      ? `"${jobPaths.join('\n')}"`
       : `--query64=${effectiveQuery64}`;
 
     // Without the speech tool, Transcripts captures image text only.
@@ -1401,13 +1430,14 @@ export default function ContextPalette() {
   };
 
   const handleRunWorkflow = async (workflow: SavedWorkflow) => {
+    if (!listedPathsReady()) return;
     try {
       const headers: HeadersInit = { 'Content-Type': 'application/json' };
       if (authToken) headers['Authorization'] = `Bearer ${authToken}`;
       // Workflow input is passed verbatim (no shell-style tokenization), so
       // an explicit selection goes in as a raw newline-separated path list.
-      const workflowInput = hasSelection
-        ? selection.join('\n')
+      const workflowInput = jobPaths
+        ? jobPaths.join('\n')
         : queryString
         ? `--query64=${query64}`
         : '';
@@ -1783,8 +1813,11 @@ export default function ContextPalette() {
                 type="button"
                 className="merge-selection-btn"
                 onClick={() => {
+                  if (!listedPathsReady()) return;
                   openTrainLora(
-                    loraByQuery
+                    listedPaths
+                      ? { paths: loraImages, authToken }
+                      : loraByQuery
                       ? { paths: loraImages, count: loraCount, query64, label: contextLabel, authToken }
                       : { paths: transformPaths, authToken }
                   );
