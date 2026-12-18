@@ -209,6 +209,35 @@ describe('context palette scope toggle', () => {
     expect(libraryInput.split(' ').pop()).toMatch(/^--query64=/);
   });
 
+  it('sends no job when the server would not understand the search', async () => {
+    mockContext.query.predicates = [
+      { type: 'term', value: 'cats', exclude: false },
+    ];
+    global.fetch = jest.fn((url: string) =>
+      String(url).endsWith('/health')
+        ? Promise.resolve({ ok: true, json: () => Promise.resolve({ version: '2.40.0' }) })
+        : Promise.reject(new Error('offline'))
+    ) as any;
+    renderPalette();
+    await act(async () => {
+      fireEvent.click(screen.getByText('Entire library'));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText('Run'));
+    });
+    const urls = (global.fetch as jest.Mock).mock.calls.map(([url]) => url);
+    expect(urls).toContain('http://server/health');
+    expect(urls).not.toContain('http://server/create');
+    expect(mockSend).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'ADD_TOAST',
+        data: expect.objectContaining({
+          message: expect.stringMatching(/update the media server/i),
+        }),
+      })
+    );
+  });
+
   it('widens past a multi-item selection rather than combining with it', async () => {
     mockContext.contextPalette.selection = [FILE, 'C:/media/b.jpg'];
     renderPalette();

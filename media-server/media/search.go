@@ -459,6 +459,9 @@ func (n *ConditionNode) ToSQL() (string, []interface{}) {
 		return fmt.Sprintf("EXISTS (SELECT 1 FROM media_tag_by_category mtbc WHERE mtbc.media_path = m.path AND mtbc.tag_label %s ?)", op), []interface{}{val}
 	case "category":
 		return fmt.Sprintf("EXISTS (SELECT 1 FROM media_tag_by_category mtbc WHERE mtbc.media_path = m.path AND mtbc.category_label %s ?)", op), []interface{}{val}
+	case "line":
+		// A search line from the viewer; see lineConditionSQL.
+		return lineConditionSQL(val)
 	case "exists":
 		// Handled in Go, always true in SQL to fetch candidate
 		return "1=1", nil
@@ -559,7 +562,7 @@ func (n *ConditionNode) Evaluate(item MediaItem) bool {
 		// filtered; treat as satisfied rather than dropping every row on the
 		// exists-condition slow path.
 		return true
-	case "faces", "dupe":
+	case "faces", "dupe", "line":
 		// Face and duplicate-group rows live in their own tables; the SQL
 		// side already filtered.
 		return true

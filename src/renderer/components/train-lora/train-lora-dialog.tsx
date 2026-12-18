@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { mediaServerBase } from '../../platform';
+import { ensureJobSupported } from '../../line-support';
 import ModelPicker from '../dream/model-picker';
 import { useDreamModels } from '../dream/dream-models';
 import {
@@ -132,6 +133,7 @@ export function TrainLoraDialog({
     setBusy(true);
     setError('');
     try {
+      await ensureJobSupported(mediaServerBase, job.input);
       const headers: HeadersInit = { 'Content-Type': 'application/json' };
       if (req.authToken) headers.Authorization = `Bearer ${req.authToken}`;
       const res = await fetch(`${mediaServerBase}/create`, {

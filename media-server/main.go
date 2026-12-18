@@ -576,6 +576,7 @@ func healthHandler(deps *Dependencies) http.HandlerFunc {
 			"timestamp": time.Now().Unix(),
 			"stream":    streamStats,
 			"jobs":      jobStats,
+			"features":  serverFeatures,
 		}
 
 		w.Header().Set("Content-Type", "application/json")

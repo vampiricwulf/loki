@@ -2,6 +2,7 @@
 // (no XState / platform imports) so they can be unit-tested directly without
 // dragging in the renderer's state/platform module graph.
 
+import { needsLineSearch } from '../../line-support';
 import type { Predicate } from '../../query/types';
 
 // Wrap a value in double quotes so multi-word values (e.g. "Exchange Student")
@@ -71,6 +72,57 @@ export function buildLegacyQuery(
     expr = `(${expr} ${join} ${clause})`;
   }
   return expr;
+}
+
+// Types the server resolves through the embedding index. They have no job-query
+// form and are left out of job queries.
+const SIMILARITY_TYPES = new Set<Predicate['type']>([
+  'similar',
+  'visual',
+  'clip',
+  'face',
+]);
+
+/** Predicates a job query can carry. */
+export function jobPredicates(predicates: Predicate[]): Predicate[] {
+  return predicates.filter((p) => p.value && !SIMILARITY_TYPES.has(p.type));
+}
+
+// The whole search as one job condition, line:"<base64url JSON>" (see
+// lineConditionSQL in media-server/media/linesearch.go). Encoded rather than
+// spelled out so that no quote, wildcard or backslash in a value can change
+// which files the job runs on.
+function lineCondition(predicates: Predicate[]): string {
+  const json = JSON.stringify(
+    predicates.map(({ type, value, exclude, any, namespace, unresolved }) => ({
+      type,
+      value,
+      // Left out when not set (JSON.stringify drops undefined).
+      exclude: exclude || undefined,
+      any: any || undefined,
+      namespace: namespace || undefined,
+      unresolved: unresolved || undefined,
+    }))
+  );
+  const binary = new TextEncoder()
+    .encode(json)
+    .reduce((s, b) => s + String.fromCharCode(b), '');
+  const data = btoa(binary)
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+  return `line:"${data}"`;
+}
+
+/** The job query for the search on screen; "" when nothing in it has a job form. */
+export function buildJobQuery(
+  predicates: Predicate[],
+  filteringMode: string
+): string {
+  const sendable = jobPredicates(predicates);
+  return needsLineSearch(sendable)
+    ? lineCondition(sendable)
+    : buildLegacyQuery(sendable, filteringMode);
 }
 
 /** If initialFile is a media file path, return its parent directory; otherwise return as-is. */

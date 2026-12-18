@@ -231,6 +231,15 @@ components:
           enum:
             - healthy
           description: Always `healthy` when the server answers.
+        features:
+          type: array
+          items:
+            type: string
+          description: >-
+            Capabilities a client may need to check for, since the viewer is updated separately.
+            `line-search`: mode `LINE` of `POST /api/media/query`, and the job query condition
+            `line:"<base64url JSON predicates>"`. Servers before it was added omit the field and
+            would run a job with that condition on the whole library.
         version:
           type: string
           description: Server version.
@@ -5938,6 +5947,8 @@ paths:
               example:
                 status: healthy
                 version: 2.37.0
+                features:
+                  - line-search
                 timestamp: 1767225600
                 stream:
                   active_connections: 2

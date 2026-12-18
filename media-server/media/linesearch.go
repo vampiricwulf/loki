@@ -1,6 +1,10 @@
 package media
 
-import "strings"
+import (
+	"encoding/base64"
+	"encoding/json"
+	"strings"
+)
 
 // Clauses behind the viewer's search line. The library search
 // (BuildMediaQuery) and the job query language (search.go) both use them, so a
@@ -94,4 +98,81 @@ func TermSQL(value, pathCol string) (string, []any) {
 	tag, args := TagWordSQL(value, "", pathCol)
 	title, titleArgs := TitleSQL(value, pathCol)
 	return "(" + tag + " OR " + title + ")", append(args, titleArgs...)
+}
+
+// linePredicate is the part of the library query's predicate a job needs.
+type linePredicate struct {
+	Type       string `json:"type"`
+	Value      string `json:"value"`
+	Exclude    bool   `json:"exclude"`
+	Any        bool   `json:"any"`
+	Namespace  string `json:"namespace"`
+	Unresolved bool   `json:"unresolved"`
+}
+
+// lineConditionSQL compiles the job query condition line:"<data>", where data
+// is the search line's predicates as base64url JSON, against media m. Encoding
+// the predicates instead of spelling them in the job language keeps a quote,
+// wildcard or backslash in a tag from changing which files a job runs on.
+//
+// Anything it can't read matches nothing: jobs act on what this selects.
+func lineConditionSQL(data string) (string, []any) {
+	const nothing = "1=0"
+	raw, err := base64.RawURLEncoding.DecodeString(data)
+	if err != nil {
+		return nothing, nil
+	}
+	var preds []linePredicate
+	if err := json.Unmarshal(raw, &preds); err != nil || len(preds) == 0 {
+		return nothing, nil
+	}
+	var conjuncts, anyOf []string
+	var args, anyArgs []any
+	for _, p := range preds {
+		clause, cArgs := lineClauseSQL(p)
+		if clause == "" {
+			return nothing, nil
+		}
+		switch {
+		case p.Exclude:
+			conjuncts = append(conjuncts, "NOT COALESCE("+clause+", 0)")
+			args = append(args, cArgs...)
+		case p.Any:
+			anyOf = append(anyOf, clause)
+			anyArgs = append(anyArgs, cArgs...)
+		default:
+			conjuncts = append(conjuncts, clause)
+			args = append(args, cArgs...)
+		}
+	}
+	if len(anyOf) > 0 {
+		conjuncts = append(conjuncts, "("+strings.Join(anyOf, " OR ")+")")
+		args = append(args, anyArgs...)
+	}
+	return "(" + strings.Join(conjuncts, " AND ") + ")", args
+}
+
+// lineClauseSQL is the include form of one predicate, "" if it has none here.
+func lineClauseSQL(p linePredicate) (string, []any) {
+	if p.Value == "" {
+		return "", nil
+	}
+	switch p.Type {
+	case "term":
+		return TermSQL(p.Value, "m.path")
+	case "tagword":
+		return TagWordSQL(p.Value, p.Namespace, "m.path")
+	case "title":
+		return TitleSQL(p.Value, "m.path")
+	case "tag":
+		if p.Namespace != "" || p.Unresolved {
+			return TagExactSQL(p.Value, p.Namespace, "m.path")
+		}
+	case "path", "description", "hash":
+		return "COALESCE(m." + p.Type + likeEsc + ", 0)", []any{"%" + EscapeLike(p.Value) + "%"}
+	case "category", "orientation", "faces", "dupe":
+	default:
+		return "", nil
+	}
+	return (&ConditionNode{Column: p.Type, Operator: "=", Value: p.Value}).ToSQL()
 }

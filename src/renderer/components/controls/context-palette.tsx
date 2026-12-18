@@ -18,6 +18,7 @@ import {
   send,
   store,
 } from '../../platform';
+import { ensureJobSupported, jobErrorMessage } from '../../line-support';
 import { TEXT_CAPTURE_LANGUAGES } from '../metadata/text-capture';
 import { subscribeStream, streamConnected } from '../../stream-bus';
 import { onIdleAfterFirstPaint } from '../../first-paint';
@@ -32,9 +33,9 @@ import SelectionTags from './selection-tags';
 import {
   getDirFromInitialFile,
   buildLibraryPathQuery,
-  buildLegacyQuery,
+  buildJobQuery,
+  jobPredicates,
   quoteValue,
-  LEGACY_PREFIX,
 } from './context-query';
 import { groupSimilarPredicate } from '../../query/reducer';
 import {
@@ -171,8 +172,8 @@ function buildQuery(
       const { predicates, initialFile, settings } = libraryContext;
       // Match the FULL unified query the search input shows — every predicate
       // type, excludes (NOT), and per-predicate AND/OR joins — not just tags.
-      const legacy = buildLegacyQuery(predicates, settings.filteringMode);
-      if (legacy) return legacy;
+      const search = buildJobQuery(predicates, settings.filteringMode);
+      if (search) return search;
       // No representable predicates (filesystem browsing): match the current
       // list view. When recursive browsing is on the list spans subdirectories,
       // so match every path under the directory; otherwise its immediate children.
@@ -201,9 +202,7 @@ function buildLabel(
       return `Category: ${target.category}`;
     case 'library': {
       const { predicates, initialFile } = libraryContext;
-      const n = predicates.filter(
-        (p) => LEGACY_PREFIX[p.type] && p.value
-      ).length;
+      const n = jobPredicates(predicates).length;
       if (n > 0) {
         return `${n} filter${n !== 1 ? 's' : ''} selected`;
       }
@@ -958,25 +957,30 @@ export default function ContextPalette() {
     const targetTail = hasSelection
       ? `"${selection.join('\n')}"`
       : `--query64=${query64}`;
+    const input = `find-duplicates ${targetTail}`;
     try {
+      await ensureJobSupported(mediaServerBase, input);
       const headers: HeadersInit = { 'Content-Type': 'application/json' };
       if (authToken) headers['Authorization'] = `Bearer ${authToken}`;
       const res = await fetch(`${mediaServerBase}/create`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ input: `find-duplicates ${targetTail}` }),
+        body: JSON.stringify({ input }),
         signal: AbortSignal.timeout(10000),
         redirect: 'error',
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       libraryService.send('HIDE_CONTEXT_PALETTE');
-    } catch {
+    } catch (err) {
       libraryService.send({
         type: 'ADD_TOAST',
         data: {
           type: 'error',
           title: 'Failed to Create Job',
-          message: 'Could not communicate with job service',
+          message: jobErrorMessage(
+            err,
+            'Could not communicate with job service'
+          ),
         },
       });
     }
@@ -997,13 +1001,15 @@ export default function ContextPalette() {
     const targetTail = hasSelection
       ? `"${selection.join('\n')}"`
       : `--query64=${query64}`;
+    const input = `dedupe ${targetTail}`;
     try {
+      await ensureJobSupported(mediaServerBase, input);
       const headers: HeadersInit = { 'Content-Type': 'application/json' };
       if (authToken) headers['Authorization'] = `Bearer ${authToken}`;
       const res = await fetch(`${mediaServerBase}/create`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ input: `dedupe ${targetTail}` }),
+        body: JSON.stringify({ input }),
         signal: AbortSignal.timeout(10000),
         redirect: 'error',
       });
@@ -1011,13 +1017,16 @@ export default function ContextPalette() {
       // Job toast (and the library reload on completion) arrive via the SSE
       // stream in ToastSystem.
       libraryService.send('HIDE_CONTEXT_PALETTE');
-    } catch {
+    } catch (err) {
       libraryService.send({
         type: 'ADD_TOAST',
         data: {
           type: 'error',
           title: 'Failed to Create Job',
-          message: 'Could not communicate with job service',
+          message: jobErrorMessage(
+            err,
+            'Could not communicate with job service'
+          ),
         },
       });
       libraryService.send('HIDE_CONTEXT_PALETTE');
@@ -1359,6 +1368,7 @@ export default function ContextPalette() {
         : `process --ops=${ops.join(',')}${overwrite} ${targetTail}`;
 
     try {
+      await ensureJobSupported(mediaServerBase, input);
       const headers: HeadersInit = { 'Content-Type': 'application/json' };
       if (authToken) headers['Authorization'] = `Bearer ${authToken}`;
       const res = await fetch(`${mediaServerBase}/create`, {
@@ -1371,13 +1381,16 @@ export default function ContextPalette() {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       // Job toast appears automatically via SSE stream in ToastSystem
       libraryService.send('HIDE_CONTEXT_PALETTE');
-    } catch {
+    } catch (err) {
       libraryService.send({
         type: 'ADD_TOAST',
         data: {
           type: 'error',
           title: 'Failed to Create Job',
-          message: 'Could not communicate with job service',
+          message: jobErrorMessage(
+            err,
+            'Could not communicate with job service'
+          ),
         },
       });
       libraryService.send('HIDE_CONTEXT_PALETTE');
@@ -1407,6 +1420,7 @@ export default function ContextPalette() {
         : queryString
         ? `--query64=${query64}`
         : '';
+      await ensureJobSupported(mediaServerBase, workflowInput);
       const res = await fetch(
         `${mediaServerBase}/workflows/${workflow.id}/run`,
         {
@@ -1419,13 +1433,16 @@ export default function ContextPalette() {
       );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       libraryService.send('HIDE_CONTEXT_PALETTE');
-    } catch {
+    } catch (err) {
       libraryService.send({
         type: 'ADD_TOAST',
         data: {
           type: 'error',
           title: 'Failed to Run Workflow',
-          message: 'Could not communicate with job service',
+          message: jobErrorMessage(
+            err,
+            'Could not communicate with job service'
+          ),
         },
       });
       libraryService.send('HIDE_CONTEXT_PALETTE');
