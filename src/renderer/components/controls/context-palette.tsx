@@ -462,7 +462,6 @@ export default function ContextPalette() {
     libraryService,
     (state) => state.context.currentStateType
   );
-  const dbQuery = useSelector(libraryService, (state) => state.context.dbQuery);
   const predicates = useSelector(
     libraryService,
     (state) => state.context.query.predicates
@@ -775,7 +774,7 @@ export default function ContextPalette() {
   const queryString = buildQuery(effectiveTarget, libraryCtx);
   const isFolderContext =
     effectiveTarget.type === 'library' &&
-    !(currentStateType === 'db' && dbQuery.tags.length > 0);
+    !predicates.some((p) => p.value);
   const encodeQuery64 = (q: string) =>
     btoa(
       new TextEncoder()

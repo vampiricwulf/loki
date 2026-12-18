@@ -298,3 +298,27 @@ describe('context palette scope toggle', () => {
     expect(screen.getByText('1 file')).toBeTruthy();
   });
 });
+
+describe('filling tag gaps', () => {
+  it('covers every file of a typed search, not only barely tagged ones', async () => {
+    resetContext();
+    mockContext.contextPalette.target = { type: 'library' };
+    mockContext.contextPalette.selection = [];
+    // Plain words are not active tags, so dbQuery has none.
+    mockContext.dbQuery = { tags: [] };
+    mockContext.query.predicates = [
+      { type: 'category', value: 'people', exclude: false, join: 'AND' },
+    ];
+    localStorage.setItem('loki.contextPalette.selectedTypes', '["Tags"]');
+    global.fetch = jest.fn((url: string) =>
+      String(url).endsWith('/create')
+        ? Promise.resolve({ ok: true, json: () => Promise.resolve({}) })
+        : Promise.reject(new Error('offline'))
+    ) as any;
+    renderPalette();
+    await act(async () => {
+      fireEvent.click(screen.getByText('Run'));
+    });
+    expect(decodeQuery64(lastJobInput())).toBe('category:"people"');
+  });
+});
