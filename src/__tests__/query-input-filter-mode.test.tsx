@@ -6,10 +6,9 @@ const baseProps = {
   query: { predicates: [] } as Query,
   textValue: '',
   onTextChange: () => {},
-  onSubmitText: () => {},
+  onSubmit: () => {},
   onRemovePredicate: () => {},
   onToggleExclude: () => {},
-  onSetPredicateJoin: () => {},
   onClearAll: () => {},
   onClearText: () => {},
 };

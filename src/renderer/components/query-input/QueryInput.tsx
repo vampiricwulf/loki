@@ -1,4 +1,10 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import {
+  useState,
+  useRef,
+  useEffect,
+  useLayoutEffect,
+  useCallback,
+} from 'react';
 import { useMeaningMode } from '../../hooks/useMeaningMode';
 import { mediaUrl } from '../../platform';
 import type { Query, Predicate, BlendNode } from '../../query/types';
@@ -11,8 +17,6 @@ import {
   SIMILARITY_LIMIT_STEP,
 } from '../../query/types';
 import { effectiveBlendNodes } from '../../query/reducer';
-import { displayTagLabel } from '../../tag-display';
-import { TYPE_GLYPH } from './query-history-section';
 import type { FilterModeOption } from '../../../settings';
 import clear from '../../../../assets/cancel.svg';
 import union from '../../../../assets/union.svg';
@@ -29,12 +33,19 @@ export function formatLimit(n: number): string {
 
 interface QueryInputProps {
   query: Query;
+  // The search line — or, while "search by meaning" is on, the description.
   textValue: string;
-  onTextChange: (value: string) => void;
-  onSubmitText: () => void; // Enter pressed with text present (taxonomy decides what to commit)
+  onTextChange: (value: string, caret: number) => void;
+  // Where the caret should be (after a suggestion was taken), and where it is.
+  caret?: number;
+  onCaretChange?: (caret: number) => void;
+  onSubmit: () => void;
+  // The text differs from the search that is running or on screen.
+  dirty?: boolean;
+  // How the line was read, where that isn't what it says.
+  notices?: string[];
   onRemovePredicate: (key: string) => void;
   onToggleExclude: (key: string) => void;
-  onSetPredicateJoin: (key: string, join: 'AND' | 'OR') => void;
   // Similarity chips: widen the result cap by SIMILARITY_LIMIT_STEP.
   onWidenPredicate?: (key: string) => void;
   // Blend an image predicate (similar/clip) with text. When supplied, hovering
@@ -63,27 +74,23 @@ interface QueryInputProps {
   onFocus?: () => void;
   autoFocus?: boolean; // focus the text input on mount (fast palette workflow)
   disabled?: boolean;
-  // Result-navigation bridge. When the parent renders its own results surface
-  // (the command palette) and passes resultNavCount > 0, the input forwards
-  // Arrow Up/Down and Enter to the parent so the user can keyboard-navigate
-  // the highlighted result. Omitted everywhere else (e.g. the taxonomy
-  // sidebar), where the input is plain: Enter submits, arrows do nothing.
+  // Keys for the rows the host shows under the input: arrows move through
+  // them (resultNavCount > 0), Enter or Tab takes the highlighted one. With
+  // none highlighted Enter submits.
   resultNavCount?: number;
+  resultHighlighted?: boolean;
   onResultNavMove?: (delta: 1 | -1) => void;
   onResultNavSubmit?: () => void;
-  // Tag-filtering behaviour toggle. When both are supplied, an icon button is
-  // rendered in the input that cycles Intersection → Union → Exclusive (the
-  // same `filteringMode` setting the taxonomy sidebar toggles). Omitted →
-  // the toggle is not rendered, so callers that don't drive the setting are
-  // unaffected.
+  onEscape?: () => void;
+  // What clicking a tag does to the line. When both are supplied, an icon
+  // button cycles Intersection (and) → Union (either) → Exclusive (replace).
+  // It doesn't change how a typed line is read.
   filteringMode?: FilterModeOption;
   onCycleFilterMode?: () => void;
-  // Semantic ("search by meaning") support. When onSubmitVisual is provided a
-  // ✨ toggle is shown; with it ON, submitting commits the typed text as a
-  // `visual:` (text→image embedding) predicate instead of the normal parse.
-  // The toggle state itself is shared via useMeaningMode — parents that need
-  // to react (e.g. hide tag suggestions) read the same hook.
-  onSubmitVisual?: (text: string) => void;
+  // Semantic ("search by meaning") support: shows the ✨ toggle. With it ON the
+  // box takes a description for a `visual:` (text→image embedding) search. The
+  // state itself is shared via useMeaningMode; useSearchLine reads it too.
+  canSearchByMeaning?: boolean;
   // A library search is in flight (see hooks/useSearchActivity). The field
   // shows a progress sweep tinted by `busyKind`, chips in `pendingKeys` (not
   // yet reflected by the results on screen) shimmer, and — while nothing new
@@ -113,14 +120,27 @@ const FILTER_MODE_LABELS: Record<FilterModeOption, string> = {
   EXCLUSIVE: 'Exclusive',
 };
 
+const LINE_HELP = [
+  'smile        a word in a tag or file name',
+  '"long hair"  one term (or long_hair)',
+  'smile$       exactly that tag',
+  '-comic       leave out',
+  '~cat ~dog    at least one of these',
+  'people:anna  a tag in a category',
+  'tag: title: comment: path: hash: in: orientation:',
+].join('\n');
+
 export default function QueryInput({
   query,
   textValue,
   onTextChange,
-  onSubmitText,
+  caret,
+  onCaretChange,
+  onSubmit,
+  dirty = false,
+  notices = [],
   onRemovePredicate,
   onToggleExclude,
-  onSetPredicateJoin,
   onWidenPredicate,
   onUpdatePredicateBlend,
   onAddBlendNode,
@@ -133,30 +153,29 @@ export default function QueryInput({
   autoFocus = false,
   disabled = false,
   resultNavCount = 0,
+  resultHighlighted = false,
   onResultNavMove,
   onResultNavSubmit,
+  onEscape,
   filteringMode,
   onCycleFilterMode,
-  onSubmitVisual,
+  canSearchByMeaning = false,
   busy = false,
   busyKind = 'filter',
   pendingKeys,
   onCancelBusy,
 }: QueryInputProps) {
-  // "Search by meaning" mode: typed text commits as a visual: predicate.
-  // Shared + sticky: stays on across palette open/close until toggled off.
+  // "Search by meaning" mode. Shared + sticky: stays on across palette
+  // open/close until toggled off.
   const { meaningMode, setMeaningMode } = useMeaningMode();
   // Meaning mode only takes effect while the parent offers visual search —
   // the gate (server reachable + logged in) can close while the sticky
   // shared mode is still on, and the field must not keep advertising it.
-  const meaningActive = meaningMode && Boolean(onSubmitVisual);
+  const meaningActive = meaningMode && canSearchByMeaning;
   const toggleMeaningMode = useCallback(() => {
     setMeaningMode(!meaningMode);
     inputRef.current?.focus();
   }, [meaningMode, setMeaningMode]);
-  // The parent owns a navigable results list (command palette). While it has
-  // items, arrow/enter drive that list instead of the input itself.
-  const resultNavActive = resultNavCount > 0;
   const inputRef = useRef<HTMLInputElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -248,55 +267,54 @@ export default function QueryInput({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleSubmit = useCallback(() => {
-    const trimmed = textValue.trim();
-    if (trimmed) {
-      if (meaningMode && onSubmitVisual) {
-        // Commit the raw text as a visual (text→image) embedding search.
-        onSubmitVisual(trimmed);
-      } else {
-        onSubmitText();
-      }
-    }
-  }, [textValue, onSubmitText, meaningMode, onSubmitVisual]);
+  // Put the caret where the host wants it: after a taken suggestion, rather
+  // than at the end of the line, where a changed value leaves it.
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el || caret === undefined || document.activeElement !== el) return;
+    if (el.selectionEnd !== caret) el.setSelectionRange(caret, caret);
+  }, [caret, textValue]);
+
+  // An empty line is a search too: it goes back to the previous library.
+  const canSubmit =
+    !!textValue.trim() || (!meaningActive && query.predicates.length > 0);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>) => {
       e.stopPropagation();
-
-      // Result-navigation mode: the parent's results surface owns the
-      // highlight, so arrow/enter drive it instead of the input itself.
-      if (resultNavActive) {
-        switch (e.key) {
-          case 'ArrowDown':
-            e.preventDefault();
-            onResultNavMove?.(1);
-            return;
-          case 'ArrowUp':
-            e.preventDefault();
-            onResultNavMove?.(-1);
-            return;
-          case 'Enter':
-            e.preventDefault();
-            // In meaning mode, Enter commits the visual search rather than the
-            // highlighted tag suggestion.
-            if (meaningMode && onSubmitVisual) handleSubmit();
-            else onResultNavSubmit?.();
-            return;
-          default:
-            return; // typing and everything else: let the input handle it
-        }
+      // Composing (IME): Enter and the arrows belong to the input method.
+      if (e.nativeEvent.isComposing) return;
+      switch (e.key) {
+        case 'ArrowDown':
+        case 'ArrowUp':
+          if (resultNavCount === 0) return;
+          e.preventDefault();
+          onResultNavMove?.(e.key === 'ArrowDown' ? 1 : -1);
+          return;
+        case 'Tab':
+          if (!resultHighlighted) return;
+          e.preventDefault();
+          onResultNavSubmit?.();
+          return;
+        case 'Enter':
+          e.preventDefault();
+          if (resultHighlighted) onResultNavSubmit?.();
+          else if (canSubmit) onSubmit();
+          return;
+        case 'Escape':
+          onEscape?.();
+          return;
+        default:
       }
-
-      if (e.key === 'Enter') handleSubmit();
     },
     [
-      handleSubmit,
-      resultNavActive,
+      resultNavCount,
+      resultHighlighted,
       onResultNavMove,
       onResultNavSubmit,
-      meaningMode,
-      onSubmitVisual,
+      canSubmit,
+      onSubmit,
+      onEscape,
     ]
   );
 
@@ -311,6 +329,9 @@ export default function QueryInput({
     }
   }, [query.predicates.length, onClearAll, onClearText]);
 
+  // Similarity searches have no text form; everything else is in the line.
+  const chips = query.predicates.filter(isSimilarityPredicate);
+
   return (
     <div
       className={`query-input${
@@ -319,11 +340,10 @@ export default function QueryInput({
       ref={containerRef}
       aria-busy={busy || undefined}
     >
-      {query.predicates.length > 0 && (
+      {chips.length > 0 && (
         <div className="query-chips">
-          {query.predicates.map((p, index) => {
+          {chips.map((p) => {
             const key = predicateKey(p);
-            const join = p.join ?? 'AND';
             const isVisual = p.type === 'visual';
             const isSimilar = p.type === 'similar';
             // A captured screen region (PNG data URL) — renders like a similar:
@@ -334,9 +354,7 @@ export default function QueryInput({
             const isFace = p.type === 'face';
             const isFaceClip = isFace && p.value.startsWith('data:');
             const chipClass = `query-chip${p.exclude ? ' exclude' : ''}${
-              p.type === 'category' ? ' category' : ''
-            }${isVisual ? ' visual' : ''}${
-              isSimilar || isClip || isFace ? ' similar' : ''
+              isVisual ? ' visual' : ' similar'
             }${busy && pendingKeys?.has(key) ? ' pending' : ''}`;
             const baseName =
               isSimilar || (isFace && !isFaceClip)
@@ -374,21 +392,6 @@ export default function QueryInput({
                   canBlend ? ' · hover to blend with text' : ''
                 }`}
               >
-                {index > 0 && (
-                  <button
-                    type="button"
-                    className={`query-chip-join${
-                      join === 'OR' ? ' query-chip-join--or' : ''
-                    }`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSetPredicateJoin(key, join === 'AND' ? 'OR' : 'AND');
-                    }}
-                    title="Toggle AND/OR"
-                  >
-                    {join}
-                  </button>
-                )}
                 <span
                   className="query-chip-label"
                   title={
@@ -447,7 +450,7 @@ export default function QueryInput({
                       />
                       Screen clip
                     </>
-                  ) : isSimilar ? (
+                  ) : (
                     <>
                       <img
                         className="query-chip-thumb"
@@ -459,11 +462,6 @@ export default function QueryInput({
                         }}
                       />
                       {baseName}
-                    </>
-                  ) : (
-                    <>
-                      {TYPE_GLYPH[p.type]}
-                      {p.type === 'tag' ? displayTagLabel(p.value) : p.value}
                     </>
                   )}
                   {effNodes.length > 0 && (
@@ -721,8 +719,19 @@ export default function QueryInput({
               ? 'Describe what you’re looking for…'
               : 'Search & filter'
           }
+          title={meaningActive ? undefined : LINE_HELP}
+          spellCheck={meaningActive}
+          autoComplete="off"
           value={textValue}
-          onChange={(e) => onTextChange(e.currentTarget.value)}
+          onChange={(e) =>
+            onTextChange(
+              e.currentTarget.value,
+              e.currentTarget.selectionEnd ?? e.currentTarget.value.length
+            )
+          }
+          onSelect={(e) =>
+            onCaretChange?.(e.currentTarget.selectionEnd ?? textValue.length)
+          }
           onKeyDown={handleKeyDown}
           onKeyUp={(e) => e.stopPropagation()}
           onFocus={() => onFocus?.()}
@@ -731,7 +740,7 @@ export default function QueryInput({
         {filteringMode && onCycleFilterMode && (
           <button
             className="query-input-filter-mode"
-            title={`Tag filtering: ${FILTER_MODE_LABELS[filteringMode]} (click to cycle Intersection / Union / Exclusive)`}
+            title={`Clicking a tag: ${FILTER_MODE_LABELS[filteringMode]} (click to cycle Intersection / Union / Exclusive)`}
             onMouseDown={(e) => e.preventDefault()}
             onClick={onCycleFilterMode}
           >
@@ -741,7 +750,7 @@ export default function QueryInput({
             />
           </button>
         )}
-        {onSubmitVisual && (
+        {canSearchByMeaning && (
           <button
             type="button"
             className={`query-input-meaning${meaningMode ? ' active' : ''}`}
@@ -757,10 +766,10 @@ export default function QueryInput({
             ✨
           </button>
         )}
-        {busy && onCancelBusy && !textValue.trim() ? (
-          // Nothing typed to submit: the button reports the search in flight
-          // and stops it on click. Typing turns it back into submit — a new
-          // search simply supersedes the running one.
+        {busy && onCancelBusy && !dirty ? (
+          // Nothing new to submit: the button reports the search in flight and
+          // stops it on click. Typing turns it back into submit — a new search
+          // simply supersedes the running one.
           <button
             type="button"
             className="query-input-submit query-input-submit--busy"
@@ -777,8 +786,8 @@ export default function QueryInput({
         ) : (
           <button
             className="query-input-submit"
-            onClick={handleSubmit}
-            disabled={!textValue.trim() || disabled}
+            onClick={onSubmit}
+            disabled={!canSubmit || disabled}
             title="Search"
           >
             &rarr;
@@ -789,6 +798,11 @@ export default function QueryInput({
         </button>
         {busy && <span className="query-input-progress" aria-hidden="true" />}
       </div>
+      {notices.map((notice) => (
+        <div className="query-input-notice" key={notice}>
+          {notice}
+        </div>
+      ))}
     </div>
   );
 }

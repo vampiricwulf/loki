@@ -13,26 +13,26 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const mockInvoke = jest.fn(async (..._args: any[]) => [] as unknown[]);
 
+// One object for every read, as in the app: the search line works out the term
+// being typed again whenever the query is a new one.
+const mockContext = {
+  query: { predicates: [], mode: 'AND' },
+  settledQuery: { predicates: [] },
+  queryStartedAt: 0,
+  settings: { filteringMode: 'AND', applyTagPreview: false },
+  initSessionId: 'session-123',
+  // Filter-state history dropdown inputs (useFilterHistory).
+  queryHistory: [],
+  currentStateType: 'fs',
+  library: [],
+  previousLibrary: [],
+  initialFile: '/test/folder',
+  previousInitialFile: '',
+};
 jest.mock('@xstate/react', () => ({
   useSelector: (_service: any, selector: any) =>
-    selector({
-      // Idle machine: no search in flight (useSearchActivity).
-      matches: () => false,
-      context: {
-        query: { predicates: [], mode: 'AND' },
-        settledQuery: { predicates: [] },
-        queryStartedAt: 0,
-        settings: { filteringMode: 'AND', applyTagPreview: false },
-        initSessionId: 'session-123',
-        // Filter-state history dropdown inputs (useFilterHistory).
-        queryHistory: [],
-        currentStateType: 'fs',
-        library: [],
-        previousLibrary: [],
-        initialFile: '/test/folder',
-        previousInitialFile: '',
-      },
-    }),
+    // Idle machine: no search in flight (useSearchActivity).
+    selector({ matches: () => false, context: mockContext }),
 }));
 
 jest.mock('../renderer/state', () => {

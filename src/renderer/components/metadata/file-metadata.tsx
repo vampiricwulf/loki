@@ -162,8 +162,10 @@ export default function FileMetadata({ item }: { item: any }) {
         className="section action"
         onClick={() => {
           libraryService.send({
-            type: 'SET_QUERY',
-            data: { text: `hash:${data.hash}` },
+            type: 'ADD_PREDICATE',
+            data: {
+              predicate: { type: 'hash', value: data.hash, exclude: false },
+            },
           });
         }}
       >

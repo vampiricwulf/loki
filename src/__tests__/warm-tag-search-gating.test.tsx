@@ -52,6 +52,7 @@ import {
   notifyFirstMediaPainted,
   resetFirstPaintForTests,
 } from '../renderer/first-paint';
+import { tagScopeQueryKey } from '../renderer/hooks/useTagSearch';
 import { useWarmTagSearch } from '../renderer/hooks/useWarmTagSearch';
 
 function Harness() {
@@ -63,11 +64,12 @@ function renderHarness() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  return render(
+  render(
     <QueryClientProvider client={client}>
       <Harness />
     </QueryClientProvider>
   );
+  return client;
 }
 
 beforeEach(() => {
@@ -109,13 +111,10 @@ describe('useWarmTagSearch startup gating', () => {
       await new Promise((r) => setTimeout(r, 0));
     });
 
-    // The CURATED scope, not the whole table. What gets warmed at startup is
-    // what the command palette searches, and the palette skips the autotagger's
-    // "Suggested" bucket — ~183K of ~189K tags. Warming the full set here would
-    // put all of that back on the startup path for a surface that never shows
-    // it; the taxonomy sidebar fetches the complete set lazily on focus instead.
+    // Every tag: the search line suggests from all of them, the auto tagger's
+    // included.
     await waitFor(() =>
-      expect(mockInvoke).toHaveBeenCalledWith('load-all-tags', [['Suggested']])
+      expect(mockInvoke).toHaveBeenCalledWith('load-all-tags', [])
     );
     // Categories ride the same idle window: it is the last thing the palette
     // waits on to be fully ready, and asking at open time queues it behind the
@@ -123,5 +122,27 @@ describe('useWarmTagSearch startup gating', () => {
     await waitFor(() =>
       expect(mockInvoke).toHaveBeenCalledWith('load-categories', [])
     );
+  });
+
+  it('fills the context palette\'s shorter list from the same load', async () => {
+    mockInitSessionId = 'session-123';
+    const cat = { label: 'cat', category: 'Animals' };
+    const guess = { label: 'sky', category: 'Suggested' };
+    mockInvoke.mockImplementation(async (channel: string) =>
+      channel === 'load-all-tags' ? [cat, guess] : []
+    );
+    const client = renderHarness();
+    await act(async () => {
+      notifyFirstMediaPainted();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    await waitFor(() =>
+      expect(
+        client.getQueryData(tagScopeQueryKey('curated', 'session-123'))
+      ).toEqual([cat])
+    );
+    const loads = mockInvoke.mock.calls.filter(([c]) => c === 'load-all-tags');
+    expect(loads).toHaveLength(1);
   });
 });

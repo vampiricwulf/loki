@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import { useSelector } from '@xstate/react';
 import type { QueryHistoryEntry } from '../query/history';
+import { discardDraft } from '../query/line-draft';
 
 // Wires the state machine's session filter history to QueryInput's dropdown:
 // the recorded query states, the pinned base row's label/count, and the two
@@ -37,15 +38,17 @@ export function useFilterHistory(libraryService: any) {
 
   const onApplyHistory = useCallback(
     (entry: QueryHistoryEntry) => {
+      discardDraft();
       libraryService.send({
         type: 'APPLY_QUERY_STATE',
-        data: { predicates: entry.query.predicates },
+        data: entry.query,
       });
     },
     [libraryService]
   );
 
   const onApplyBase = useCallback(() => {
+    discardDraft();
     libraryService.send({ type: 'CLEAR_QUERY' });
   }, [libraryService]);
 

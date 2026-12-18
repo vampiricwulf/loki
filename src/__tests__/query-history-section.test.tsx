@@ -186,7 +186,7 @@ describe('QueryHistorySection collapsible mode (command palette)', () => {
 });
 
 describe('QueryInput result navigation (resultNavCount > 0)', () => {
-  it('routes arrow keys and Enter to the parent result nav', () => {
+  it('routes arrow keys, and Enter on a highlighted row, to the parent result nav', () => {
     const onResultNavMove = jest.fn();
     const onResultNavSubmit = jest.fn();
     const utils = render(
@@ -194,13 +194,13 @@ describe('QueryInput result navigation (resultNavCount > 0)', () => {
         query={EMPTY_QUERY}
         textValue=""
         onTextChange={() => {}}
-        onSubmitText={() => {}}
+        onSubmit={() => {}}
         onRemovePredicate={() => {}}
         onToggleExclude={() => {}}
-        onSetPredicateJoin={() => {}}
         onClearAll={() => {}}
         onClearText={() => {}}
         resultNavCount={3}
+        resultHighlighted
         onResultNavMove={onResultNavMove}
         onResultNavSubmit={onResultNavSubmit}
       />

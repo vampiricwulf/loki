@@ -2,14 +2,31 @@
 import type { BlendNode, Predicate, Query } from './types';
 import { predicateKey, isSimilarityPredicate, similarityLimit, SIMILARITY_LIMIT_MAX, SIMILARITY_LIMIT_STEP } from './types';
 
+// The typed line belongs to these terms: keep it while they stay the same (only
+// similarity chips changed), else it is written afresh from them.
+const termsOf = (predicates: Predicate[]) =>
+  predicates
+    .filter((p) => !isSimilarityPredicate(p))
+    .map(predicateKey)
+    .join('\n');
+
+function withPredicates(q: Query, predicates: Predicate[]): Query {
+  return q.text !== undefined && termsOf(q.predicates) === termsOf(predicates)
+    ? { predicates, text: q.text }
+    : { predicates };
+}
+
 export function addPredicate(q: Query, p: Predicate): Query {
   const key = predicateKey(p);
   if (q.predicates.some((x) => predicateKey(x) === key)) return q;
-  return { predicates: [...q.predicates, p] };
+  return withPredicates(q, [...q.predicates, p]);
 }
 
 export function removePredicate(q: Query, key: string): Query {
-  return { predicates: q.predicates.filter((x) => predicateKey(x) !== key) };
+  return withPredicates(
+    q,
+    q.predicates.filter((x) => predicateKey(x) !== key)
+  );
 }
 
 export function toggleExclude(q: Query, key: string): Query {
@@ -25,11 +42,12 @@ export function toggleExclude(q: Query, key: string): Query {
     );
     if (!hasOtherInclude) return q; // would leave zero includes — no-op
   }
-  return {
-    predicates: q.predicates.map((x) =>
+  return withPredicates(
+    q,
+    q.predicates.map((x) =>
       predicateKey(x) === key ? { ...x, exclude: !x.exclude } : x
-    ),
-  };
+    )
+  );
 }
 
 // A tag was renamed server-side (person rename cascades to taxonomy rows):
@@ -49,31 +67,65 @@ export function renameTagPredicate(q: Query, from: string, to: string): Query {
   return changed ? { predicates } : q;
 }
 
-// Legacy tag-click behavior unified into the query model.
-// AND/OR: toggle the tag in place. EXCLUSIVE: clicking replaces the entire
-// query with that single tag (or clears it if it was the only active tag).
+// A tag click edits the search by the click mode. AND/OR: toggle the tag.
+// EXCLUSIVE: the tag replaces the entire query (or clears it if it was active).
 export function applyTagClick(q: Query, tag: string, mode: string): Query {
-  const join: 'AND' | 'OR' = mode === 'OR' ? 'OR' : 'AND';
-  const key = predicateKey({ type: 'tag', value: tag, exclude: false });
-  const exists = q.predicates.some((x) => predicateKey(x) === key);
-  if (mode === 'EXCLUSIVE') {
-    if (exists) return { predicates: [] };
-    return { predicates: [{ type: 'tag', value: tag, exclude: false, join }] };
+  const isActive = (p: Predicate) =>
+    p.type === 'tag' && !p.exclude && p.value === tag;
+  if (q.predicates.some(isActive)) {
+    if (mode === 'EXCLUSIVE') return { predicates: [] };
+    return withPredicates(
+      q,
+      q.predicates.filter((p) => !isActive(p))
+    );
   }
-  if (exists) return removePredicate(q, key);
-  return addPredicate(q, { type: 'tag', value: tag, exclude: false, join });
+  return addPredicateWithMode(
+    q,
+    { type: 'tag', value: tag, exclude: false },
+    mode
+  );
 }
 
-// Adding a predicate honors EXCLUSIVE mode: in EXCLUSIVE, selecting ANY filter
-// (tag, path, category, description, hash) replaces the entire query with just
-// that predicate. In AND/OR it appends (deduped).
+// What clicks and links add, as opposed to what can only be typed.
+const CLICKED_TYPES: Predicate['type'][] = ['tag', 'hash', 'dupe', 'faces'];
+
+// A click or a link (a tag, the Hash row, a duplicate group, Ungrouped) adds a
+// term the way the click mode says:
+//   AND        one more condition
+//   OR         one more alternative: a ~ term. The first one makes the terms
+//              clicked before it alternatives too, so it means "either"
+//   EXCLUSIVE  the whole query
 export function addPredicateWithMode(
   q: Query,
   p: Predicate,
   mode: string
 ): Query {
   if (mode === 'EXCLUSIVE') return { predicates: [p] };
-  return addPredicate(q, p);
+  const isSame = (x: Predicate) =>
+    x.type === p.type && x.value === p.value && x.exclude === p.exclude;
+  if (q.predicates.some(isSame)) return q;
+  if (mode !== 'OR' || p.exclude || isSimilarityPredicate(p)) {
+    return addPredicate(q, p);
+  }
+  const hasAlternatives = q.predicates.some((x) => x.any);
+  return withPredicates(q, [
+    ...q.predicates.map((x) =>
+      !hasAlternatives && !x.exclude && CLICKED_TYPES.includes(x.type)
+        ? { ...x, any: true }
+        : x
+    ),
+    { ...p, any: true },
+  ]);
+}
+
+// "Search by meaning" adds to the typed line whatever the click mode is;
+// EXCLUSIVE only replaces the other similarity chips.
+export function addMeaningSearch(q: Query, p: Predicate, mode: string): Query {
+  if (mode !== 'EXCLUSIVE') return addOrMergeSimilarityPredicate(q, p, mode);
+  return withPredicates(q, [
+    ...q.predicates.filter((x) => !isSimilarityPredicate(x)),
+    p,
+  ]);
 }
 
 // Adding an EMBEDDING-SPACE predicate (similar/clip image or visual text)
@@ -126,11 +178,10 @@ export function addOrMergeSimilarityPredicate(
 // into a single query (the group centroid), so results rank by similarity to
 // the selection as a whole rather than to any single item.
 export function groupSimilarPredicate(
-  paths: string[],
-  join?: 'AND' | 'OR'
+  paths: string[]
 ): Predicate {
   const [base, ...rest] = paths;
-  const p: Predicate = { type: 'similar', value: base, exclude: false, join };
+  const p: Predicate = { type: 'similar', value: base, exclude: false };
   const nodes = rest
     .filter((v, i) => v !== base && rest.indexOf(v) === i)
     .map((value): BlendNode => ({ kind: 'image', value }));
@@ -164,8 +215,9 @@ export function effectiveBlendNodes(p: Predicate): BlendNode[] {
 // Append a blend node to the similarity predicate at `key` (deduped against
 // the base value and existing nodes).
 export function addBlendNode(q: Query, key: string, node: BlendNode): Query {
-  return {
-    predicates: q.predicates.map((x) => {
+  return withPredicates(
+    q,
+    q.predicates.map((x) => {
       if (predicateKey(x) !== key) return x;
       const p = migrateLegacyBlend(x);
       if (p.value === node.value) return p; // already the base image
@@ -174,14 +226,15 @@ export function addBlendNode(q: Query, key: string, node: BlendNode): Query {
         return p;
       }
       return { ...p, nodes: [...nodes, node] };
-    }),
-  };
+    })
+  );
 }
 
 // Remove the blend node at `index` (indices match effectiveBlendNodes).
 export function removeBlendNode(q: Query, key: string, index: number): Query {
-  return {
-    predicates: q.predicates.map((x) => {
+  return withPredicates(
+    q,
+    q.predicates.map((x) => {
       if (predicateKey(x) !== key) return x;
       const p = migrateLegacyBlend(x);
       const nodes = (p.nodes ?? []).filter((_, i) => i !== index);
@@ -191,8 +244,8 @@ export function removeBlendNode(q: Query, key: string, index: number): Query {
         return rest;
       }
       return { ...p, nodes };
-    }),
-  };
+    })
+  );
 }
 
 // Patch the blend node at `index` (weight / negative toggle).
@@ -202,8 +255,9 @@ export function updateBlendNode(
   index: number,
   patch: Partial<Pick<BlendNode, 'weight' | 'negative' | 'value'>>
 ): Query {
-  return {
-    predicates: q.predicates.map((x) => {
+  return withPredicates(
+    q,
+    q.predicates.map((x) => {
       if (predicateKey(x) !== key) return x;
       const p = migrateLegacyBlend(x);
       return {
@@ -212,8 +266,8 @@ export function updateBlendNode(
           i === index ? { ...n, ...patch } : n
         ),
       };
-    }),
-  };
+    })
+  );
 }
 
 // Set how the composite at `key` is scored: 'blend' (centroid average) or
@@ -224,15 +278,16 @@ export function setPredicateBlendMode(
   key: string,
   mode: 'blend' | 'shared'
 ): Query {
-  return {
-    predicates: q.predicates.map((x) => {
+  return withPredicates(
+    q,
+    q.predicates.map((x) => {
       if (predicateKey(x) !== key) return x;
       if (mode === 'shared') return { ...x, blendMode: 'shared' };
       const next: Predicate = { ...x };
       delete next.blendMode;
       return next;
-    }),
-  };
+    })
+  );
 }
 
 // Patch a predicate's blend fields (text / textWeight) in place, keyed by
@@ -243,8 +298,9 @@ export function updatePredicateBlend(
   key: string,
   patch: { text?: string; textWeight?: number }
 ): Query {
-  return {
-    predicates: q.predicates.map((x) => {
+  return withPredicates(
+    q,
+    q.predicates.map((x) => {
       if (predicateKey(x) !== key) return x;
       const next = { ...x, ...patch };
       if (!next.text || !next.text.trim()) {
@@ -252,37 +308,58 @@ export function updatePredicateBlend(
         delete next.textWeight;
       }
       return next;
-    }),
-  };
+    })
+  );
 }
 
 // Widen a similarity chip by one step (SIMILARITY_LIMIT_STEP more results).
 export function widenPredicate(q: Query, key: string): Query {
-  return {
-    predicates: q.predicates.map((x) =>
+  return withPredicates(
+    q,
+    q.predicates.map((x) =>
       predicateKey(x) === key && isSimilarityPredicate(x)
         ? { ...x, limit: Math.min(SIMILARITY_LIMIT_MAX, similarityLimit(x) + SIMILARITY_LIMIT_STEP) }
         : x
-    ),
-  };
+    )
+  );
 }
 
-export function setPredicateJoin(
-  q: Query,
-  key: string,
-  join: 'AND' | 'OR'
-): Query {
+// Searches saved before the search line combined their predicates left to right
+// with a per-predicate join. All-AND and all-OR carry over exactly; a mix such
+// as (a and b) or c has no line of its own and becomes the nearest one.
+export function upgradeQuery(q: Query): { query: Query; exact: boolean } {
+  if (q.text !== undefined || !q.predicates.some((p) => p.join)) {
+    return { query: q, exact: true };
+  }
+  // The first predicate's join has nothing to its left to combine with.
+  const isOr = q.predicates.map((p, i) => i > 0 && p.join === 'OR');
+  const alternatives = new Set<number>();
+  q.predicates.forEach((p, i) => {
+    if (!isOr[i] || p.exclude || isSimilarityPredicate(p)) return;
+    const before = q.predicates[i - 1];
+    if (!before.exclude && !isSimilarityPredicate(before)) {
+      alternatives.add(i - 1);
+    }
+    alternatives.add(i);
+  });
   return {
-    predicates: q.predicates.map((x) =>
-      predicateKey(x) === key ? { ...x, join } : x
-    ),
+    query: {
+      predicates: q.predicates.map(({ join, ...p }, i) =>
+        alternatives.has(i) ? { ...p, any: true } : p
+      ),
+    },
+    exact:
+      !isOr.includes(true) ||
+      (isOr.slice(1).every(Boolean) &&
+        alternatives.size === q.predicates.length),
   };
 }
 
 // Project the active (included) tag values from a query — the legacy
 // dbQuery.tags view derives from this so it can never desync from `query`.
+// These are applied to files dropped on the view, so only real tags count.
 export function tagsFromQuery(q: Query): string[] {
   return q.predicates
-    .filter((p) => p.type === 'tag' && !p.exclude)
+    .filter((p) => p.type === 'tag' && !p.exclude && !p.unresolved)
     .map((p) => p.value);
 }

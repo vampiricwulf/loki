@@ -41,12 +41,6 @@
   border-color: #784040;
 }
 
-.query-chip.category {
-  background: #2b4a38;
-  color: #cff5dc;
-  border-color: #3d785a;
-}
-
 /* Semantic ("search by meaning") chip — distinct purple to read as special. */
 .query-chip.visual {
   background: #332b4a;
@@ -304,33 +298,6 @@
   /* Truncate long values (deep paths, long descriptions) so the chip stays a
      reasonable width; full value remains in the title tooltip. */
   max-width: 220px;
-}
-
-.query-chip-join {
-  border: none;
-  font-size: 10px;
-  font-weight: 600;
-  text-transform: uppercase;
-  padding: 1px 4px;
-  margin-right: 4px;
-  border-radius: 3px;
-  cursor: pointer;
-  line-height: 1;
-  background: #3a3f46;
-  color: #e6e6e6;
-}
-
-.query-chip-join:hover {
-  background: #4a505a;
-}
-
-.query-chip-join--or {
-  background: #5a4a2b;
-  color: #f5e3cf;
-}
-
-.query-chip-join--or:hover {
-  background: #6e5b35;
 }
 
 .query-chip-remove {
@@ -614,12 +581,6 @@
   border: 1px solid #3d5a78;
 }
 
-.query-history-chip.category {
-  background: #2b4a38;
-  color: #cff5dc;
-  border-color: #3d785a;
-}
-
 .query-history-chip.visual {
   background: #332b4a;
   color: #e0d6ff;
@@ -666,18 +627,6 @@
   color: #cdb8ff;
   font-size: 10px;
   flex-shrink: 0;
-}
-
-.query-history-join {
-  font-size: 9px;
-  font-weight: 600;
-  color: #9aa4b0;
-  text-transform: uppercase;
-  flex-shrink: 0;
-}
-
-.query-history-join.or {
-  color: #d8b980;
 }
 
 .query-history-meta {
@@ -949,4 +898,21 @@
   .query-input-spinner {
     animation-duration: 3s;
   }
+}
+
+/* A history entry's search line, as it was typed. */
+.query-history-line {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+/* How the line was read, where that isn't what it says. */
+.query-input-notice {
+  padding: 0.25rem 0.5rem 0;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.6);
+  overflow-wrap: anywhere;
 }

@@ -115,14 +115,15 @@ function lineCondition(predicates: Predicate[]): string {
 }
 
 /** The job query for the search on screen; "" when nothing in it has a job form. */
-export function buildJobQuery(
-  predicates: Predicate[],
-  filteringMode: string
-): string {
+export function buildJobQuery(predicates: Predicate[]): string {
   const sendable = jobPredicates(predicates);
   return needsLineSearch(sendable)
     ? lineCondition(sendable)
-    : buildLegacyQuery(sendable, filteringMode);
+    : buildLegacyQuery(
+        // The search on screen has one combining rule and ignores joins.
+        sendable.map(({ join, ...p }) => p),
+        'AND'
+      );
 }
 
 /** If initialFile is a media file path, return its parent directory; otherwise return as-is. */

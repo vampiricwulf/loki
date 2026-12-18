@@ -76,10 +76,6 @@ export default function Duplicates({ basePath }: Props) {
     libraryService,
     (s) => s.context.initSessionId
   );
-  const filteringMode = useSelector(
-    libraryService,
-    (s) => s.context.settings.filteringMode
-  );
   const predicates = useSelector(
     libraryService,
     (s) => s.context.query?.predicates ?? []
@@ -217,7 +213,6 @@ export default function Duplicates({ basePath }: Props) {
           type: 'dupe',
           value: String(g.id),
           exclude: false,
-          join: filteringMode === 'OR' ? 'OR' : 'AND',
         },
         pinnedPath: pinPath ?? basePath,
       },

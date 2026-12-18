@@ -117,3 +117,19 @@ describe('pushQueryHistory', () => {
     ).toBe(false);
   });
 });
+
+describe('search line history', () => {
+  const one = (extra: object): Query => ({
+    predicates: [{ type: 'tag', value: 'cats', exclude: false, ...extra }],
+  });
+  it('tells ~cats$, cats$ and people:cats$ apart', () => {
+    const keys = [{}, { any: true }, { namespace: 'People' }, { unresolved: true }].map((x) =>
+      queryStateKey(one(x))
+    );
+    expect(new Set(keys).size).toBe(4);
+  });
+  it('remembers the line as typed', () => {
+    const [entry] = pushQueryHistory([], { ...one({}), text: 'cats$,' }, 1);
+    expect(entry.query.text).toBe('cats$,');
+  });
+});

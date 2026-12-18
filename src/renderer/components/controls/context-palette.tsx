@@ -158,7 +158,7 @@ function buildQuery(
     predicates: Predicate[];
     textFilter: string;
     initialFile: string;
-    settings: { filteringMode: string; recursive: boolean };
+    settings: { recursive: boolean };
   }
 ): string {
   switch (target.type) {
@@ -171,8 +171,8 @@ function buildQuery(
     case 'library': {
       const { predicates, initialFile, settings } = libraryContext;
       // Match the FULL unified query the search input shows — every predicate
-      // type, excludes (NOT), and per-predicate AND/OR joins — not just tags.
-      const search = buildJobQuery(predicates, settings.filteringMode);
+      // type and excludes — not just tags.
+      const search = buildJobQuery(predicates);
       if (search) return search;
       // No representable predicates (filesystem browsing): match the current
       // list view. When recursive browsing is on the list spans subdirectories,
@@ -475,10 +475,6 @@ export default function ContextPalette() {
     libraryService,
     (state) => state.context.initialFile
   );
-  const filteringMode = useSelector(
-    libraryService,
-    (state) => state.context.settings.filteringMode
-  );
   const recursive = useSelector(
     libraryService,
     (state) => state.context.settings.recursive
@@ -736,7 +732,7 @@ export default function ContextPalette() {
     predicates,
     textFilter,
     initialFile,
-    settings: { filteringMode, recursive },
+    settings: { recursive },
   };
   const items = filter(libraryLoadId, textFilter, library, filters, sortBy);
   // The scope toggle only exists for file targets — tag/category/library
@@ -805,10 +801,7 @@ export default function ContextPalette() {
     libraryService.send({
       type: 'ADD_PREDICATE',
       data: {
-        predicate: groupSimilarPredicate(
-          similarSearchPaths,
-          filteringMode === 'OR' ? 'OR' : 'AND'
-        ),
+        predicate: groupSimilarPredicate(similarSearchPaths),
       },
     });
     libraryService.send('HIDE_CONTEXT_PALETTE');
@@ -825,7 +818,6 @@ export default function ContextPalette() {
           type: 'face',
           value: similarTargetPath,
           exclude: false,
-          join: filteringMode === 'OR' ? 'OR' : 'AND',
         },
       },
     });

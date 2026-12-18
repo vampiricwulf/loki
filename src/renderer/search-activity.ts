@@ -13,7 +13,7 @@ export const isSearchInFlight = (state: any): boolean =>
   state.matches({ library: 'runningQuery' }) ||
   state.matches({ library: 'loadingFromDB' });
 
-// Identity of a predicate INCLUDING its modifiers: flipping exclude or join,
+// Identity of a predicate INCLUDING its modifiers: flipping exclude or any,
 // or editing a blend, changes what the search returns, so the chip counts as
 // pending until the search lands.
 const signature = (p: Predicate) =>
@@ -21,7 +21,8 @@ const signature = (p: Predicate) =>
     p.type,
     p.value,
     p.exclude,
-    p.join ?? '',
+    !!p.any,
+    p.namespace ?? '',
     p.text ?? '',
     p.textWeight ?? '',
     p.nodes ?? [],
@@ -59,6 +60,9 @@ export interface SearchDescription {
 const SCAN_HINT =
   'Substring search reads every item in the library. Add a tag or category to narrow it.';
 
+const TERM_HINT =
+  'A plain word also checks every file name. End it with $ for exactly that tag, or put tag: before it to search tags only.';
+
 const describePredicate = (p: Predicate): SearchDescription => {
   switch (p.type) {
     case 'visual':
@@ -68,6 +72,22 @@ const describePredicate = (p: Predicate): SearchDescription => {
       return { kind: 'vector', verb: 'Ranking by visual similarity' };
     case 'face':
       return { kind: 'vector', verb: 'Finding this person' };
+    case 'term':
+      return {
+        kind: 'scan',
+        verb: 'Searching tags and file names for',
+        subject: p.value,
+        slowHint: TERM_HINT,
+      };
+    case 'tagword':
+      return { kind: 'filter', verb: 'Searching tags for', subject: p.value };
+    case 'title':
+      return {
+        kind: 'scan',
+        verb: 'Scanning file names for',
+        subject: p.value,
+        slowHint: SCAN_HINT,
+      };
     case 'path':
       return {
         kind: 'scan',

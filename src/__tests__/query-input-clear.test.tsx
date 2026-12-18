@@ -13,10 +13,9 @@ function renderInput(query: Query, textValue: string) {
       query={query}
       textValue={textValue}
       onTextChange={() => {}}
-      onSubmitText={() => {}}
+      onSubmit={() => {}}
       onRemovePredicate={() => {}}
       onToggleExclude={() => {}}
-      onSetPredicateJoin={() => {}}
       onClearAll={onClearAll}
       onClearText={onClearText}
     />

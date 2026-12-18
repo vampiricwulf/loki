@@ -1,7 +1,6 @@
 // src/renderer/query/types.ts
 // Structured, composable media query shared by the chip input, the state
-// machine, and the backend query engine. A query is a flat list of
-// predicates joined by the global filtering mode (see settings.FilterModeOption).
+// machine, and the backend query engine: a flat list of predicates.
 
 export type PredicateType =
   | 'tag'
@@ -60,7 +59,8 @@ export interface Predicate {
   value: string;
   // Per-predicate include (false) / exclude (true).
   exclude: boolean;
-  // Faceted combine bucket; undefined falls back to the global mode.
+  // Left-to-right combining (query modes AND/OR/EXCLUSIVE). The viewer only
+  // meets it in sessions saved before the search line (upgradeQuery).
   join?: 'AND' | 'OR';
   // Search line only (query mode LINE). `any` marks a ~term: at least one of
   // them has to match. `namespace` limits a tag/tagword to one category, in
@@ -114,7 +114,12 @@ export function similarityLimit(p: Predicate): number {
 }
 
 export interface Query {
+  // Every plain one has to match, at least one marked `any`, and no excluded
+  // one (query mode LINE).
   predicates: Predicate[];
+  // The search line as it was typed. Absent when the predicates didn't come
+  // from a typed line; it is then written from them (lineText).
+  text?: string;
 }
 
 export const EMPTY_QUERY: Query = { predicates: [] };

@@ -4,6 +4,7 @@ import {
   ensureJobSupported,
   ensureLineSearch,
   LineSearchUnsupportedError,
+  needsLineMode,
   needsLineSearch,
   resetLineSupport,
 } from '../renderer/line-support';
@@ -35,9 +36,13 @@ beforeEach(() => resetLineSupport());
 
 describe('buildJobQuery', () => {
   it('keeps the plain job syntax for plain tags, which every server knows', () => {
-    expect(buildJobQuery([p('tag', 'a'), p('tag', 'b', { exclude: true })], 'AND')).toBe(
+    expect(buildJobQuery([p('tag', 'a'), p('tag', 'b', { exclude: true })])).toBe(
       '(tag:"a" AND NOT tag:"b")'
     );
+  });
+
+  it('ignores joins, which the search on screen ignores too', () => {
+    expect(buildJobQuery([p('tag', 'a'), p('tag', 'b', { join: 'OR' })])).toBe('(tag:"a" AND tag:"b")');
   });
 
   it('sends a line search whole, with values untouched', () => {
@@ -46,7 +51,7 @@ describe('buildJobQuery', () => {
       p('tag', 'b', { any: true, namespace: 'people' }),
       p('path', 'D:\\a b\\', { exclude: true }),
     ];
-    expect(decode(buildJobQuery(preds, 'AND'))).toEqual([
+    expect(decode(buildJobQuery(preds))).toEqual([
       { type: 'term', value: 'héllo "w*rld" 100%' },
       { type: 'tag', value: 'b', any: true, namespace: 'people' },
       { type: 'path', value: 'D:\\a b\\', exclude: true },
@@ -54,7 +59,7 @@ describe('buildJobQuery', () => {
   });
 
   it('leaves similarity chips out, as before', () => {
-    expect(decode(buildJobQuery([p('term', 'a'), p('visual', 'cats')], 'AND'))).toEqual([
+    expect(decode(buildJobQuery([p('term', 'a'), p('visual', 'cats')]))).toEqual([
       { type: 'term', value: 'a' },
     ]);
   });
@@ -66,13 +71,34 @@ describe('buildJobQuery', () => {
     [p('tag', 'a', { any: true })],
     [p('tag', 'a', { namespace: 'x' })],
     [p('tag', 'a', { unresolved: true })],
+    // The old form reads these as wildcards or patterns and runs wider.
+    [p('path', 'a_b')],
+    [p('description', 'x')],
+    [p('hash', 'x')],
+    [p('orientation', 'portrait')],
+    [p('tag', '100%')],
+    [p('tag', 'a*b')],
+    [p('category', 'a"b')],
   ])('%j needs a server that knows line searches', (pred) => {
     expect(needsLineSearch([p('tag', 'z'), pred])).toBe(true);
   });
 });
 
+describe('needsLineMode', () => {
+  it.each(['similar', 'visual', 'clip', 'face'] as const)(
+    'a %s search works on an older server, alone or with what it knows',
+    (type) => {
+      const chip = p(type, 'x');
+      expect(needsLineMode([chip])).toBe(false);
+      expect(needsLineMode([chip, p('tag', 'a'), p('path', 'b')])).toBe(false);
+      expect(needsLineMode([chip, p('term', 'a')])).toBe(true);
+      expect(needsLineMode([chip, p('tag', 'a', { any: true })])).toBe(true);
+    }
+  );
+});
+
 describe('ensureJobSupported', () => {
-  const line = buildJobQuery([p('term', 'a')], 'AND');
+  const line = buildJobQuery([p('term', 'a')]);
 
   it('does not ask about jobs without a line search', async () => {
     global.fetch = health({});

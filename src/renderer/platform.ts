@@ -1,6 +1,6 @@
 // Platform abstraction layer
 // Detects Electron vs Web and routes calls accordingly
-import { ensureLineSearch, needsLineSearch } from './line-support';
+import { ensureLineSearch, needsLineMode } from './line-support';
 
 export const isElectron =
   typeof window !== 'undefined' &&
@@ -669,7 +669,7 @@ if (isElectron) {
     // Chromium allows only 6 connections per origin, a few slow/hung queries
     // starved the socket pool and made the server look unreachable until the
     // app was restarted.
-    if (needsLineSearch(predicates)) await ensureLineSearch(mediaServerBase);
+    if (needsLineMode(predicates)) await ensureLineSearch(mediaServerBase);
     visualQueryAbortRef?.abort();
     const controller = new AbortController();
     visualQueryAbortRef = controller;

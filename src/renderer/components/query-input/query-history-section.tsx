@@ -12,31 +12,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { mediaUrl } from '../../platform';
 import type { Query, Predicate } from '../../query/types';
+import { isSimilarityPredicate } from '../../query/types';
 import { queryStateKey, type QueryHistoryEntry } from '../../query/history';
 import { effectiveBlendNodes } from '../../query/reducer';
-import { displayTagLabel } from '../../tag-display';
+import { lineText } from '../../query/line';
 import type { SuggestionItem } from '../taxonomy/suggestion-sections';
 import './query-input.css';
-
-// Glyph prefix shown on a mini-chip for each predicate type. Also used by
-// QueryInput for the live (full-size) chips.
-export const TYPE_GLYPH: Record<Predicate['type'], string> = {
-  tag: '#',
-  term: '',
-  tagword: 'tag:',
-  title: 'title:',
-  category: 'in:',
-  path: 'path:',
-  description: 'description:',
-  hash: 'hash:',
-  similar: 'similar:',
-  visual: 'visual:',
-  clip: 'clip:', // never shown — clip chips render a thumbnail instead
-  face: 'face:', // never shown — face chips render a thumbnail instead
-  faces: 'faces:',
-  dupe: 'dupe:',
-  orientation: 'orientation:',
-};
 
 // Navigation keys for the rows this section contributes to a host's shared
 // keyboard-navigable list (command palette).
@@ -54,100 +35,75 @@ function timeAgo(at: number): string {
   return `${Math.floor(h / 24)}d ago`;
 }
 
-// Short display label for a predicate in a history row's mini-chip.
+// Short display label for a similarity predicate in a history row's mini-chip.
 function predicateMiniLabel(p: Predicate): string {
   if (p.type === 'clip') return 'Screen clip';
   if (p.type === 'face' && p.value.startsWith('data:')) return 'Face clip';
   if (p.type === 'similar' || p.type === 'face') {
     return p.value.split(/[/\\]/).pop() || p.value;
   }
-  return p.type === 'tag' ? displayTagLabel(p.value) : p.value;
+  return p.value;
 }
 
 // Substring match across everything a filter state is made of, so typing
 // narrows the history the same way it narrows tag suggestions.
 function entryMatchesText(entry: QueryHistoryEntry, needle: string): boolean {
-  return entry.query.predicates.some(
-    (p) =>
-      predicateMiniLabel(p).toLowerCase().includes(needle) ||
-      (p.text ?? '').toLowerCase().includes(needle) ||
-      (p.nodes ?? []).some((n) => n.value.toLowerCase().includes(needle))
+  return (
+    entry.query.predicates.some(
+      (p) =>
+        (!isSimilarityPredicate(p) &&
+          p.value.toLowerCase().includes(needle)) ||
+        predicateMiniLabel(p).toLowerCase().includes(needle) ||
+        (p.text ?? '').toLowerCase().includes(needle) ||
+        (p.nodes ?? []).some((n) => n.value.toLowerCase().includes(needle))
+    ) || lineText(entry.query).toLowerCase().includes(needle)
   );
 }
 
-// One predicate of a history entry, rendered as a read-only mini-chip:
-// join connector, thumbnail/glyph, truncated value, blend-node count.
-function HistoryMiniChip({ p, first }: { p: Predicate; first: boolean }) {
-  const isImage =
-    p.type === 'clip' ||
-    (p.type === 'face' && p.value.startsWith('data:')) ||
-    p.type === 'similar' ||
-    (p.type === 'face' && !p.value.startsWith('data:'));
-  const src =
-    p.type === 'clip' || p.value.startsWith('data:')
-      ? p.value
-      : mediaUrl(p.value);
+// One similarity search of a history entry, rendered as a read-only mini-chip:
+// thumbnail/glyph, truncated value, blend-node count.
+function HistoryMiniChip({ p }: { p: Predicate }) {
+  const isImage = p.type !== 'visual';
+  const src = p.value.startsWith('data:') ? p.value : mediaUrl(p.value);
   const nodeCount = effectiveBlendNodes(p).length;
-  const typeClass =
-    p.type === 'visual'
-      ? ' visual'
-      : p.type === 'similar' || p.type === 'clip' || p.type === 'face'
-      ? ' similar'
-      : p.type === 'category'
-      ? ' category'
-      : '';
   return (
-    <>
-      {!first && (
-        <span
-          className={`query-history-join${
-            (p.join ?? 'AND') === 'OR' ? ' or' : ''
-          }`}
-        >
-          {p.join ?? 'AND'}
+    <span
+      className={`query-history-chip${p.exclude ? ' exclude' : ''}${
+        isImage ? ' similar' : ' visual'
+      }`}
+    >
+      {p.exclude && <span className="query-history-chip-not">−</span>}
+      {p.type === 'visual' && (
+        <span className="query-history-chip-glyph" aria-hidden="true">
+          ✨
         </span>
       )}
-      <span
-        className={`query-history-chip${p.exclude ? ' exclude' : ''}${typeClass}`}
-      >
-        {p.exclude && <span className="query-history-chip-not">−</span>}
-        {p.type === 'visual' && (
-          <span className="query-history-chip-glyph" aria-hidden="true">
-            ✨
-          </span>
-        )}
-        {p.type === 'face' && (
-          <span className="query-history-chip-glyph" aria-hidden="true">
-            👤
-          </span>
-        )}
-        {isImage && (
-          <img
-            className="query-history-chip-thumb"
-            decoding="async"
-            src={src}
-            alt=""
-            onError={(e) => {
-              e.currentTarget.style.display = 'none';
-            }}
-          />
-        )}
-        {!isImage && p.type !== 'visual' && (
-          <span className="query-history-chip-glyph">{TYPE_GLYPH[p.type]}</span>
-        )}
-        <span className="query-history-chip-value">
-          {predicateMiniLabel(p)}
+      {p.type === 'face' && (
+        <span className="query-history-chip-glyph" aria-hidden="true">
+          👤
         </span>
-        {nodeCount > 0 && (
-          <span
-            className="query-history-chip-nodes"
-            title={`${nodeCount} blended concept${nodeCount === 1 ? '' : 's'}`}
-          >
-            ⊕{nodeCount}
-          </span>
-        )}
-      </span>
-    </>
+      )}
+      {isImage && (
+        <img
+          className="query-history-chip-thumb"
+          decoding="async"
+          src={src}
+          alt=""
+          onError={(e) => {
+            e.currentTarget.style.display = 'none';
+          }}
+        />
+      )}
+      <span className="query-history-chip-value">{predicateMiniLabel(p)}</span>
+      {nodeCount > 0 && (
+        <span
+          className="query-history-chip-nodes"
+          title={`${nodeCount} blended concept${nodeCount === 1 ? '' : 's'}`}
+        >
+          ⊕{nodeCount}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -173,7 +129,6 @@ interface QueryHistorySectionProps {
   // span them, and render/steer the highlight by key. Omitted in the taxonomy
   // sidebar, where the section is click-only.
   highlightedKey?: string | null;
-  onHighlightKey?: (key: string) => void;
   onItemsChange?: (items: SuggestionItem[]) => void;
   // Render the section header as a toggle and start COLLAPSED (the command
   // palette, where vertical space is tight). While collapsed no rows render
@@ -191,7 +146,6 @@ export default function QueryHistorySection({
   baseCount,
   onApplyBase,
   highlightedKey,
-  onHighlightKey,
   onItemsChange,
   collapsible = false,
 }: QueryHistorySectionProps) {
@@ -280,7 +234,6 @@ export default function QueryHistorySection({
               highlightedKey === key ? ' highlighted' : ''
             }${isCurrent ? ' current' : ''}`}
             key={entry.key}
-            onMouseEnter={() => onHighlightKey?.(key)}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onApplyHistory(entry)}
             title={
@@ -290,13 +243,16 @@ export default function QueryHistorySection({
             }
           >
             <span className="query-history-chips">
-              {entry.query.predicates.map((p, pi) => (
-                <HistoryMiniChip
-                  key={`${p.type}:${p.value}:${pi}`}
-                  p={p}
-                  first={pi === 0}
-                />
-              ))}
+              {lineText(entry.query) && (
+                <span className="query-history-line">
+                  {lineText(entry.query)}
+                </span>
+              )}
+              {entry.query.predicates
+                .filter(isSimilarityPredicate)
+                .map((p) => (
+                  <HistoryMiniChip key={`${p.type}:${p.value}`} p={p} />
+                ))}
             </span>
             <span className="query-history-meta">
               {isCurrent && (
@@ -315,7 +271,6 @@ export default function QueryHistorySection({
         className={`query-history-base${
           highlightedKey === HISTORY_BASE_KEY ? ' highlighted' : ''
         }${atBase ? ' current' : ''}`}
-        onMouseEnter={() => onHighlightKey?.(HISTORY_BASE_KEY)}
         onMouseDown={(e) => e.preventDefault()}
         onClick={onApplyBase}
         title={

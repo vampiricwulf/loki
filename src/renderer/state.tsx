@@ -22,8 +22,8 @@ import {
   removePredicate,
   renameTagPredicate,
   toggleExclude,
-  applyTagClick,
-  setPredicateJoin,
+  addMeaningSearch,
+  upgradeQuery,
   widenPredicate,
   updatePredicateBlend,
   addBlendNode,
@@ -32,7 +32,8 @@ import {
   setPredicateBlendMode,
   tagsFromQuery,
 } from './query/reducer';
-import { parseQuery } from './query/parse';
+import { lineText } from './query/line';
+import { clickTag, settleDraft, withUnrunLine } from './query/line-draft';
 import {
   pushQueryHistory,
   type QueryHistoryEntry,
@@ -609,6 +610,26 @@ const isMediaPath = (p: string): boolean => {
   );
 };
 
+// The saved session's search. One from before the search line is rewritten as a
+// line; when no line means exactly the same, say what it became.
+const restoredQuery = () =>
+  upgradeQuery(getSessionValue('query')?.query ?? { predicates: [] });
+
+const addRestoredQueryToast = (context: LibraryState) => {
+  const { query, exact } = restoredQuery();
+  if (exact) return context.toasts;
+  return [
+    ...context.toasts,
+    {
+      id: uniqueId(),
+      type: 'info' as const,
+      title: 'Saved search changed',
+      message: `Your last search can't be written exactly as a search line. The closest is: ${lineText(query)}`,
+      timestamp: Date.now(),
+    },
+  ];
+};
+
 // These guards now use the session store cache (sync read from in-memory cache)
 const hasPersistedLibrary = (_context: LibraryState): boolean => {
   return checkHasPersistedLibrary();
@@ -927,15 +948,20 @@ const queryMutationOn = {
       captureFsBase,
       persistFsBase,
       assign<LibraryState, AnyEventObject>((context, event) => {
-        // EXCLUSIVE mode replaces the entire query with the selected filter,
-        // regardless of predicate type (tag/path/category/description/hash).
+        // EXCLUSIVE mode replaces the entire query with the selected filter.
         // In AND/OR, a new similar/clip image merges into an existing
         // similarity chip as a blend node (vectors combine server-side).
-        const q = addOrMergeSimilarityPredicate(
-          context.query,
-          event.data.predicate,
-          context.settings.filteringMode
-        );
+        // Text typed but not run yet runs along with it, except when the box
+        // was showing a description instead: it stays for later.
+        const { predicate, keepLine } = event.data;
+        const mode = context.settings.filteringMode;
+        const q = keepLine
+          ? addMeaningSearch(context.query, predicate, mode)
+          : addOrMergeSimilarityPredicate(
+              withUnrunLine(context.query),
+              predicate,
+              mode
+            );
         // The new result set starts at the top. A mounted list view resets
         // itself on the libraryLoadId change, but when the query changes while
         // the list is unmounted (e.g. similar-search from the detail screen)
@@ -1013,13 +1039,6 @@ const queryMutationOn = {
       };
     }),
   },
-  SET_PREDICATE_JOIN: {
-    target: 'runningQuery',
-    actions: assign<LibraryState, AnyEventObject>((context, event) => {
-      const q = setPredicateJoin(context.query, event.data.key, event.data.join);
-      return { query: q, dbQuery: { tags: tagsFromQuery(q) }, scrollPosition: 0 };
-    }),
-  },
   // Blend a similar/clip (image) predicate with text: patch text/textWeight on
   // the chip and re-run. The chip UI commits only real changes, so every event
   // here means the blend actually moved.
@@ -1075,27 +1094,8 @@ const queryMutationOn = {
       return { query: q, dbQuery: { tags: tagsFromQuery(q) }, scrollPosition: 0 };
     }),
   },
-  SET_QUERY: [
-    {
-      // Clearing the text to an empty query returns to the previous library.
-      target: 'loadingFromPreviousLibrary',
-      cond: (_context: LibraryState, event: AnyEventObject) =>
-        parseQuery(event.data.text).length === 0,
-    },
-    {
-      target: 'runningQuery',
-      actions: [
-        captureFsBase,
-        persistFsBase,
-        assign<LibraryState, AnyEventObject>((_context, event) => {
-          const q = { predicates: parseQuery(event.data.text) };
-          return { query: q, dbQuery: { tags: tagsFromQuery(q) }, scrollPosition: 0 };
-        }),
-      ],
-    },
-  ],
-  // Re-apply a filter state from the session history dropdown: replace the
-  // whole query and RE-RUN it (DB states are never restored from cached
+  // Run the search line, or re-apply a filter state from the session history:
+  // replace the whole query and RE-RUN it (DB states are never restored from cached
   // results — the data may have changed since the entry was recorded). An
   // empty state is the base and routes to the FS restore instead.
   APPLY_QUERY_STATE: [
@@ -1110,7 +1110,11 @@ const queryMutationOn = {
         captureFsBase,
         persistFsBase,
         assign<LibraryState, AnyEventObject>((_context, event) => {
-          const q = { predicates: [...event.data.predicates] } as Query;
+          const q: Query = {
+            predicates: [...event.data.predicates],
+            text: event.data.text,
+          };
+          if (q.text === undefined) delete q.text;
           return {
             query: q,
             dbQuery: { tags: tagsFromQuery(q) },
@@ -1137,7 +1141,7 @@ const setQueryTagOn = {
     {
       target: 'loadingFromPreviousLibrary',
       cond: (context: LibraryState, event: AnyEventObject) =>
-        applyTagClick(
+        clickTag(
           context.query,
           event.data.tag,
           context.settings.filteringMode
@@ -1149,7 +1153,7 @@ const setQueryTagOn = {
         captureFsBase,
         persistFsBase,
         assign<LibraryState, AnyEventObject>((context, event) => {
-          const q = applyTagClick(
+          const q = clickTag(
             context.query,
             event.data.tag,
             context.settings.filteringMode
@@ -2022,9 +2026,9 @@ export const libraryMachine = createMachine(
                 return queryData ? queryData.dbQuery : { tags: [] };
               },
               query: () => {
-                const queryData = getSessionValue('query');
-                return queryData?.query ?? { predicates: [] };
+                return restoredQuery().query;
               },
+              toasts: addRestoredQueryToast,
               mostRecentTag: () => {
                 const queryData = getSessionValue('query');
                 return queryData ? queryData.mostRecentTag : '';
@@ -2327,7 +2331,7 @@ export const libraryMachine = createMachine(
               src: (context) =>
                 platformLoadMediaByQuery(
                   context.query.predicates,
-                  context.settings.filteringMode,
+                  'LINE',
                   context.authToken
                 ),
               onDone: {
@@ -2341,14 +2345,14 @@ export const libraryMachine = createMachine(
           },
           // Unified query loader. Runs the structured `query` predicate list
           // through a single platform service. New query events (ADD_PREDICATE,
-          // REMOVE_PREDICATE, TOGGLE_EXCLUDE, SET_QUERY) target this state.
+          // REMOVE_PREDICATE, TOGGLE_EXCLUDE, APPLY_QUERY_STATE) target this state.
           runningQuery: {
             ...searchInFlight,
             invoke: {
               src: (context) =>
                 platformLoadMediaByQuery(
                   context.query.predicates,
-                  context.settings.filteringMode,
+                  'LINE',
                   context.authToken
                 ),
               onDone: {
@@ -2399,9 +2403,9 @@ export const libraryMachine = createMachine(
                 return queryData ? queryData.dbQuery : { tags: [] };
               },
               query: () => {
-                const queryData = getSessionValue('query');
-                return queryData?.query ?? { predicates: [] };
+                return restoredQuery().query;
               },
+              toasts: addRestoredQueryToast,
               mostRecentTag: () => {
                 const queryData = getSessionValue('query');
                 return queryData ? queryData.mostRecentTag : '';
@@ -2423,7 +2427,7 @@ export const libraryMachine = createMachine(
           },
           // Restore the session's BASE state — the folder scan queries started
           // from. Entered whenever the query empties out (last predicate
-          // removed, clear button, empty SET_QUERY, the dropdown's base row).
+          // removed, clear button, an empty line, the dropdown's base row).
           // The base snapshot is NOT consumed: it stays in previous* so the
           // base remains restorable any number of times. When no snapshot is
           // in memory the folder is re-scanned from disk (slow path), and a
@@ -2505,6 +2509,7 @@ export const libraryMachine = createMachine(
               // this, a later boot would see persisted tags + an FS library
               // and route to loadedFromDB over the wrong library.
               (context) => updatePersistedState(context),
+              (context) => settleDraft(context.query),
             ],
             on: {
               ...queryMutationOn,
@@ -2686,28 +2691,17 @@ export const libraryMachine = createMachine(
                     // mutation can't race.
                     captureFsBase,
                     persistFsBase,
-                    assign<LibraryState, AnyEventObject>({
-                      dbQuery: (context, event) => {
-                        return { tags: [event.data.tag] };
-                      },
-                      // Mirror the tag click into the unified query model.
-                      query: (context, event) =>
-                        applyTagClick(
-                          context.query,
-                          event.data.tag,
-                          context.settings.filteringMode
-                        ),
+                    // Mirror the tag click into the unified query model.
+                    assign<LibraryState, AnyEventObject>((context, event) => {
+                      const q = clickTag(
+                        context.query,
+                        event.data.tag,
+                        context.settings.filteringMode
+                      );
+                      return { query: q, dbQuery: { tags: tagsFromQuery(q) } };
                     }),
-                    (context, event) => {
-                      updatePersistedState({
-                        ...context,
-                        dbQuery: { tags: [event.data.tag] },
-                        query: applyTagClick(
-                          context.query,
-                          event.data.tag,
-                          context.settings.filteringMode
-                        ),
-                      });
+                    (context) => {
+                      updatePersistedState(context);
                       // Invalidate persisted library snapshot to avoid query/library mismatch
                       clearSessionKeys(['library', 'cursor']);
                     },
@@ -2963,6 +2957,7 @@ export const libraryMachine = createMachine(
                   ),
               }),
               (context) => updatePersistedState(context),
+              (context) => settleDraft(context.query),
             ],
             on: {
               ...queryMutationOn,

@@ -10,8 +10,17 @@ import type { Predicate } from './query/types';
 
 const FEATURE = 'line-search';
 
-/** Whether these only mean the right thing to a server that knows line searches. */
-export function needsLineSearch(predicates: Predicate[]): boolean {
+// The only terms the older job syntax can say exactly. It reads % _ * in a
+// path, description or hash as wildcards, * % in any value too, and would run
+// on more files than the search shows.
+const OLD_TYPES: Predicate['type'][] = ['tag', 'category', 'faces', 'dupe'];
+
+/**
+ * Whether a library query (POST /api/media/query) with these only means the
+ * right thing to a server that knows line searches. Anything else, similarity
+ * searches included, an older server answers as it always has.
+ */
+export function needsLineMode(predicates: Predicate[]): boolean {
   return predicates.some(
     (p) =>
       p.type === 'term' ||
@@ -20,6 +29,16 @@ export function needsLineSearch(predicates: Predicate[]): boolean {
       !!p.any ||
       !!p.namespace ||
       !!p.unresolved
+  );
+}
+
+/** The same for a job's query. */
+export function needsLineSearch(predicates: Predicate[]): boolean {
+  return (
+    needsLineMode(predicates) ||
+    predicates.some(
+      (p) => !OLD_TYPES.includes(p.type) || /[*%"\\]/.test(p.value)
+    )
   );
 }
 

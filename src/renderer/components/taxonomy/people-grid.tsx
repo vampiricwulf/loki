@@ -1634,10 +1634,6 @@ export default function PeopleGrid({ isDisabled }: { isDisabled: boolean }) {
     libraryService,
     (s) => s.context.dbQuery.tags
   );
-  const filteringMode = useSelector(
-    libraryService,
-    (s) => s.context.settings.filteringMode
-  );
   const [editing, setEditing] = useState<Person | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [reviewing, setReviewing] = useState<Person | null>(null);
@@ -1765,18 +1761,11 @@ export default function PeopleGrid({ isDisabled }: { isDisabled: boolean }) {
     (person: Person) => {
       if (isDisabled) return;
       libraryService.send({
-        type: 'ADD_PREDICATE',
-        data: {
-          predicate: {
-            type: 'tag',
-            value: person.name,
-            exclude: false,
-            join: filteringMode === 'OR' ? 'OR' : 'AND',
-          },
-        },
+        type: 'SET_QUERY_TAG',
+        data: { tag: person.name },
       });
     },
-    [isDisabled, filteringMode, libraryService]
+    [isDisabled, libraryService]
   );
   const handleEdit = useCallback((p: Person) => {
     setEditing(p);
@@ -1810,7 +1799,6 @@ export default function PeopleGrid({ isDisabled }: { isDisabled: boolean }) {
           type: 'faces',
           value: 'ungrouped',
           exclude: false,
-          join: filteringMode === 'OR' ? 'OR' : 'AND',
         },
       },
     });
@@ -2563,10 +2551,6 @@ export function PeopleSearchResults({
     libraryService,
     (s) => s.context.dbQuery.tags
   );
-  const filteringMode = useSelector(
-    libraryService,
-    (s) => s.context.settings.filteringMode
-  );
   const { data: people } = usePeople();
   const handleMerge = useMergePeople();
   const [editing, setEditing] = useState<Person | null>(null);
@@ -2581,18 +2565,11 @@ export function PeopleSearchResults({
     (person: Person) => {
       if (isDisabled) return;
       libraryService.send({
-        type: 'ADD_PREDICATE',
-        data: {
-          predicate: {
-            type: 'tag',
-            value: person.name,
-            exclude: false,
-            join: filteringMode === 'OR' ? 'OR' : 'AND',
-          },
-        },
+        type: 'SET_QUERY_TAG',
+        data: { tag: person.name },
       });
     },
-    [isDisabled, filteringMode, libraryService]
+    [isDisabled, libraryService]
   );
   const handleEdit = useCallback((p: Person) => setEditing(p), []);
   const handleReview = useCallback((p: Person) => setReviewing(p), []);

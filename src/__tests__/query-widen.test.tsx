@@ -44,10 +44,9 @@ describe('QueryInput widen button', () => {
         query={query}
         textValue=""
         onTextChange={() => {}}
-        onSubmitText={() => {}}
+        onSubmit={() => {}}
         onRemovePredicate={() => {}}
         onToggleExclude={() => {}}
-        onSetPredicateJoin={() => {}}
         onWidenPredicate={onWidenPredicate}
         onClearAll={() => {}}
         onClearText={() => {}}

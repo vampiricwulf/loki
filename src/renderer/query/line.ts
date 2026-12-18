@@ -13,7 +13,7 @@
 // Inside quotes everything is literal except a final $. "" is a literal quote
 // and a final $$ a literal $, so every tag can be written exactly. There is no
 // backslash escape: paths are full of backslashes.
-import type { Predicate, PredicateType } from './types';
+import type { Predicate, PredicateType, Query } from './types';
 import { isSimilarityPredicate, predicateKey } from './types';
 
 export interface LineContext {
@@ -37,6 +37,8 @@ export interface TermAt {
   exclude?: boolean;
   any?: boolean;
   namespace?: string;
+  /** Finished with a $. */
+  exact?: boolean;
   /**
    * The same spot read as a longer tag: the unquoted words before it joined
    * on, longest first ("very long ha", "long ha").
@@ -95,7 +97,8 @@ const SHORT_WORDS = new Set(
 const isShort = (w: string) =>
   SHORT_WORDS.has(w.toLowerCase()) || /^[\x21-\x7e]{1,2}$/.test(w);
 
-const fold = (s: string) => s.toLowerCase().replace(/_/g, ' ');
+/** How names are compared: any case, _ for space. */
+export const fold = (s: string) => s.toLowerCase().replace(/_/g, ' ');
 
 /** Every tag under its name as typed loosely: any case, _ for space. */
 export function tagLabelIndex(labels: string[]): Map<string, string[]> {
@@ -424,6 +427,11 @@ export function lineFromPredicates(predicates: Predicate[]): string {
     .join(' ');
 }
 
+/** The line of a search: as it was typed, or written from its predicates. */
+export function lineText(query: Query): string {
+  return query.text ?? lineFromPredicates(query.predicates);
+}
+
 // ---- Typing ----
 
 const MAX_PHRASE_WORDS = 4;
@@ -456,6 +464,7 @@ export function termAt(
     ...(t.exclude ? { exclude: true } : {}),
     ...(t.any ? { any: true } : {}),
     ...(t.namespace ? { namespace: t.namespace } : {}),
+    ...(t.exact ? { exact: true } : {}),
     phrases,
   };
 }

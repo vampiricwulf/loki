@@ -571,10 +571,6 @@ export default function DuplicatesGrid({
     libraryService,
     (s) => s.context.initSessionId
   );
-  const filteringMode = useSelector(
-    libraryService,
-    (s) => s.context.settings.filteringMode
-  );
   const predicates = useSelector(
     libraryService,
     (s) => s.context.query?.predicates ?? []
@@ -818,7 +814,6 @@ export default function DuplicatesGrid({
           type: 'dupe',
           value: String(g.id),
           exclude: false,
-          join: filteringMode === 'OR' ? 'OR' : 'AND',
         },
         // Member click: land the cursor on that item (runningQuery prefers
         // pinnedPath when it places the cursor in the new result set).

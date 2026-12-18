@@ -39,6 +39,9 @@ export function queryStateKey(q: Query): string {
       p.blendMode ?? 'blend',
       // only when widened, so keys recorded before chips had a limit still match
       ...(p.limit ? [p.limit] : []),
+      ...(p.any ? ['any'] : []),
+      ...(p.namespace ? [`in ${p.namespace.toLowerCase()}`] : []),
+      ...(p.unresolved ? ['unresolved'] : []),
     ])
   );
 }
@@ -52,7 +55,8 @@ function clonePredicate(p: Predicate): Predicate {
 }
 
 export function cloneQuery(q: Query): Query {
-  return { predicates: (q?.predicates ?? []).map(clonePredicate) };
+  const predicates = (q?.predicates ?? []).map(clonePredicate);
+  return q?.text === undefined ? { predicates } : { predicates, text: q.text };
 }
 
 // Record a committed query state: dedupe by key (a re-run refreshes count and

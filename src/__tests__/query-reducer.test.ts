@@ -1,5 +1,7 @@
 // src/__tests__/query-reducer.test.ts
-import { addPredicate, removePredicate, toggleExclude, applyTagClick, setPredicateJoin, updatePredicateBlend, tagsFromQuery, addPredicateWithMode, addOrMergeSimilarityPredicate, addBlendNode, removeBlendNode, updateBlendNode, setPredicateBlendMode, effectiveBlendNodes, groupSimilarPredicate } from '../renderer/query/reducer';
+import { addPredicate, removePredicate, toggleExclude, applyTagClick, updatePredicateBlend, tagsFromQuery, addPredicateWithMode, addOrMergeSimilarityPredicate, addBlendNode, removeBlendNode, updateBlendNode, setPredicateBlendMode, effectiveBlendNodes, groupSimilarPredicate } from '../renderer/query/reducer';
+import { upgradeQuery } from '../renderer/query/reducer';
+import { lineText } from '../renderer/query/line';
 import type { Query } from '../renderer/query/types';
 
 const q = (preds: Query['predicates']): Query => ({ predicates: preds });
@@ -69,14 +71,14 @@ describe('query reducer', () => {
   });
 
   it('applyTagClick toggles a tag in non-exclusive modes', () => {
-    expect(applyTagClick(q([]), 'a', 'AND').predicates).toEqual([{ type: 'tag', value: 'a', exclude: false, join: 'AND' }]);
+    expect(applyTagClick(q([]), 'a', 'AND').predicates).toEqual([{ type: 'tag', value: 'a', exclude: false }]);
     const has = q([{ type: 'tag', value: 'a', exclude: false }]);
     expect(applyTagClick(has, 'a', 'AND').predicates).toEqual([]);
   });
 
   it('applyTagClick replaces whole query in EXCLUSIVE mode', () => {
     const start = q([{ type: 'tag', value: 'a', exclude: false }, { type: 'path', value: 'p', exclude: false }]);
-    expect(applyTagClick(start, 'b', 'EXCLUSIVE').predicates).toEqual([{ type: 'tag', value: 'b', exclude: false, join: 'AND' }]);
+    expect(applyTagClick(start, 'b', 'EXCLUSIVE').predicates).toEqual([{ type: 'tag', value: 'b', exclude: false }]);
   });
 
   it('applyTagClick in EXCLUSIVE toggles off when clicking the only active tag', () => {
@@ -89,15 +91,56 @@ describe('query reducer', () => {
     expect(applyTagClick(start, 'a', 'EXCLUSIVE').predicates).toEqual([]);
   });
 
-  it('applyTagClick sets join to OR in OR mode', () => {
+  it('applyTagClick in OR mode makes the tags alternatives', () => {
     expect(applyTagClick(q([]), 'a', 'OR').predicates).toEqual([
-      { type: 'tag', value: 'a', exclude: false, join: 'OR' },
+      { type: 'tag', value: 'a', exclude: false, any: true },
     ]);
   });
 
-  it('setPredicateJoin changes a predicate join by key', () => {
-    const start = q([{ type: 'tag', value: 'a', exclude: false, join: 'AND' }]);
-    expect(setPredicateJoin(start, 'tag:a', 'OR').predicates[0].join).toBe('OR');
+  it('a tag that is not spelled like any known tag is not an active tag', () => {
+    expect(
+      tagsFromQuery(
+        q([
+          { type: 'tag', value: 'a', exclude: false, any: true },
+          { type: 'tag', value: 'nope', exclude: false, unresolved: true },
+          { type: 'term', value: 'b', exclude: false },
+        ])
+      )
+    ).toEqual(['a']);
+  });
+
+  it('keeps the typed line when only a similarity chip changes', () => {
+    const chip = { type: 'visual', value: 'cats', exclude: false } as const;
+    const start: Query = {
+      text: 'a$,  b$',
+      predicates: [{ type: 'tag', value: 'a', exclude: false }, { type: 'tag', value: 'b', exclude: false }],
+    };
+    const withChip = addPredicate(start, chip);
+    expect(withChip.text).toBe('a$,  b$');
+    expect(removePredicate(withChip, 'visual:cats').text).toBe('a$,  b$');
+    expect(removePredicate(withChip, 'tag:a').text).toBeUndefined();
+  });
+
+  describe('upgradeQuery (searches saved before the search line)', () => {
+    const old = (...parts: [string, 'AND' | 'OR', boolean?][]): Query =>
+      q(parts.map(([value, join, exclude]) => ({ type: 'tag', value, join, exclude: !!exclude })));
+    it.each([
+      [old(['a', 'AND'], ['b', 'AND'], ['c', 'AND', true]), 'a$ b$ -c$', true],
+      [old(['a', 'OR'], ['b', 'OR']), '~a$ ~b$', true],
+      [old(['a', 'AND'], ['b', 'OR'], ['c', 'OR']), '~a$ ~b$ ~c$', true],
+      [old(['a', 'OR']), 'a$', true],
+      [old(['a', 'AND'], ['b', 'AND'], ['c', 'OR']), 'a$ ~b$ ~c$', false],
+      [old(['a', 'AND'], ['b', 'OR', true]), 'a$ -b$', false],
+    ])('%j', (query, line, exact) => {
+      const upgraded = upgradeQuery(query);
+      expect(lineText(upgraded.query)).toBe(line);
+      expect(upgraded.exact).toBe(exact);
+      expect(upgraded.query.predicates.some((p) => p.join)).toBe(false);
+    });
+    it('leaves a search with a line alone', () => {
+      const query: Query = { text: 'a$', predicates: [{ type: 'tag', value: 'a', exclude: false }] };
+      expect(upgradeQuery(query)).toEqual({ query, exact: true });
+    });
   });
 
   it('updatePredicateBlend sets text and weight on the matching predicate only', () => {
@@ -358,11 +401,10 @@ describe('composing from a visual (text) base', () => {
   // image nodes), so the server ranks against the group centroid.
   describe('groupSimilarPredicate', () => {
     it('builds base + equal-weight image nodes from a selection', () => {
-      expect(groupSimilarPredicate(['a.jpg', 'b.jpg', 'c.jpg'], 'AND')).toEqual({
+      expect(groupSimilarPredicate(['a.jpg', 'b.jpg', 'c.jpg'])).toEqual({
         type: 'similar',
         value: 'a.jpg',
         exclude: false,
-        join: 'AND',
         nodes: [
           { kind: 'image', value: 'b.jpg' },
           { kind: 'image', value: 'c.jpg' },
@@ -371,11 +413,10 @@ describe('composing from a visual (text) base', () => {
     });
 
     it('a single path is the classic find-similar (no nodes)', () => {
-      expect(groupSimilarPredicate(['a.jpg'], 'AND')).toEqual({
+      expect(groupSimilarPredicate(['a.jpg'])).toEqual({
         type: 'similar',
         value: 'a.jpg',
         exclude: false,
-        join: 'AND',
       });
     });
 
@@ -387,7 +428,7 @@ describe('composing from a visual (text) base', () => {
 
   it('stacking a node-carrying predicate folds ALL its nodes into the target', () => {
     const start = q([{ type: 'similar', value: 'base.jpg', exclude: false }]);
-    const group = groupSimilarPredicate(['a.jpg', 'b.jpg', 'c.jpg'], 'AND');
+    const group = groupSimilarPredicate(['a.jpg', 'b.jpg', 'c.jpg']);
     const next = addOrMergeSimilarityPredicate(start, group, 'AND');
     expect(next.predicates).toHaveLength(1);
     expect(next.predicates[0].value).toBe('base.jpg');
@@ -400,7 +441,7 @@ describe('composing from a visual (text) base', () => {
 
   it('EXCLUSIVE replaces the query with the whole group predicate', () => {
     const start = q([{ type: 'tag', value: 'x', exclude: false }]);
-    const group = groupSimilarPredicate(['a.jpg', 'b.jpg'], 'AND');
+    const group = groupSimilarPredicate(['a.jpg', 'b.jpg']);
     expect(
       addOrMergeSimilarityPredicate(start, group, 'EXCLUSIVE').predicates
     ).toEqual([group]);

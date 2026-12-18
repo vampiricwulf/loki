@@ -1,34 +1,41 @@
-import { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { debounce } from 'lodash';
 import { invoke } from '../../platform';
 import type { Predicate } from '../../query/types';
+import type { TermAt } from '../../query/line';
+import type {
+  CategoryLite,
+  LineSuggestion,
+} from '../../hooks/useLineSuggestions';
+import { displayTagLabel } from '../../tag-display';
+import TagPlusIcon from '../icons/tag-plus-icon';
 import { SEARCH_DEBOUNCE_MS } from '../../search/search-config';
 import './taxonomy.css';
 
-interface CategoryLite {
-  label: string;
-}
-
 // One navigable suggestion row: a stable key (unique across the whole results
-// surface) plus what choosing it does — either the predicate it commits, or,
-// for rows that aren't predicates (the session filter-state history), an
-// action to run instead.
+// surface) plus what choosing it does — either the term it finishes in the
+// search line, or, for rows that aren't terms (the session filter-state
+// history), an action to run instead.
 export interface SuggestionItem {
   key: string;
   predicate?: Predicate;
+  /** Where the typed words it completes begin, if before the current term. */
+  start?: number;
   action?: () => void;
 }
 
 interface SuggestionSectionsProps {
-  text: string; // active search term (non-empty when shown)
+  active: TermAt; // the term being typed
+  tags: LineSuggestion[];
+  tagCap: number;
+  stale?: boolean; // the tags belong to an earlier term
   categories: CategoryLite[];
-  onAdd: (predicate: Predicate) => void;
-  // Optional keyboard-navigation hooks (command palette). When omitted (e.g.
-  // the taxonomy sidebar) the section is click-only and behaves as before.
-  onItemsChange?: (items: SuggestionItem[]) => void; // report ordered rows
-  highlightedKey?: string | null; // row to render as highlighted
-  onHighlightKey?: (key: string) => void; // hover → move highlight here
+  onTake: (item: SuggestionItem) => void;
+  onItemsChange: (items: SuggestionItem[]) => void; // report ordered rows
+  highlightedKey: string | null; // row to render as highlighted
+  // Assign a tag to the item under the cursor; omitted → no button.
+  onApplyTag?: (tag: LineSuggestion) => void;
 }
 
 const SECTION_CAP = 8;
@@ -47,12 +54,12 @@ const CATEGORY_COUNT_CAP = 25000;
 // categories that are actually shown, so we never fetch counts for the
 // filtered-out / capped categories. staleTime: Infinity — the count is
 // decoration, so one (possibly ~0.5s) query per category per session.
-function CategoryCount({ label }: { label: string }) {
+function CategoryCount({ label, enabled }: { label: string; enabled: boolean }) {
   const { data: count } = useQuery<number, Error>(
     ['suggest', 'category-count', label],
     () =>
       invoke('get-category-count', [label, CATEGORY_COUNT_CAP]) as Promise<number>,
-    { refetchOnWindowFocus: false, staleTime: Infinity }
+    { enabled, refetchOnWindowFocus: false, staleTime: Infinity }
   );
   if (count === undefined) return null;
   return (
@@ -63,184 +70,172 @@ function CategoryCount({ label }: { label: string }) {
 }
 
 export default function SuggestionSections({
-  text,
+  active,
+  tags,
+  tagCap,
+  stale = false,
   categories,
-  onAdd,
+  onTake,
   onItemsChange,
   highlightedKey,
-  onHighlightKey,
+  onApplyTag,
 }: SuggestionSectionsProps) {
-  // Debounce the term that drives the category matching (and with it the
-  // per-category count IPCs mounted below) so they don't fire on every
-  // keystroke — the command palette passes the raw, un-debounced text. The
-  // "contains X" add-rows keep using the live `text` so the echoed term stays
-  // instant.
-  const [debouncedText, setDebouncedText] = useState<string>(text);
+  // The rows follow the term at once, so a key press can't take one for the
+  // word before. Only their counts wait, so that the IPCs behind them don't
+  // fire on every keystroke.
+  const [debouncedText, setDebouncedText] = useState<string>(active.word);
   const debouncedSet = useRef(
     debounce((value: string) => setDebouncedText(value), SEARCH_DEBOUNCE_MS)
   );
   useEffect(() => {
-    debouncedSet.current(text);
-  }, [text]);
+    debouncedSet.current(active.word);
+  }, [active.word]);
   useEffect(() => {
     const d = debouncedSet.current;
     return () => d.cancel();
   }, []);
 
-  const term = debouncedText.toLowerCase();
+  // In a namespace only its tags can finish the term.
+  const tagsOnly = !!active.namespace;
+  const liveTerm = active.word.toLowerCase();
+  const matchedCategories = tagsOnly
+    ? []
+    : categories
+        .filter((c) => c.label.toLowerCase().includes(liveTerm))
+        .slice(0, SECTION_CAP);
 
-  // 1. Categories — substring match on label, capped. Driven by the debounced
-  // term so the per-category count IPC (CategoryCount) only fires once typing
-  // settles.
-  const matchedCategories = categories
-    .filter((c) => c.label.toLowerCase().includes(term))
-    .slice(0, SECTION_CAP);
-
-  // 2. Orientation — fixed values matched on the value itself or the
+  // Orientation — fixed values matched on the value itself or the
   // "orientation" keyword, so typing "land", "port", "sq", or "orien" all
-  // surface the relevant rows. Uses the live `text`: no data behind it, so
-  // there's nothing to debounce.
-  const liveTerm = text.toLowerCase();
-  const matchedOrientations = liveTerm
-    ? ORIENTATION_VALUES.filter(
+  // surface the relevant rows. No data behind it, so nothing to debounce.
+  const matchedOrientations = tagsOnly
+    ? []
+    : ORIENTATION_VALUES.filter(
         (v) => v.startsWith(liveTerm) || 'orientation'.startsWith(liveTerm)
-      )
-    : [];
+      );
 
-  // Row keys for highlight matching + navigation. These also prefix the rows
-  // below so the rendered DOM order matches the reported item order exactly.
-  const CAT_KEY = (label: string) => `cat:${label}`;
-  const ORIENT_KEY = (value: string) => `orient:${value}`;
-  const PATH_ADD_KEY = 'path:add';
-  const DESC_ADD_KEY = 'desc:add';
-  const HASH_ADD_KEY = 'hash:add';
+  // Ordered rows: what is drawn, and what the arrow keys move through.
+  const tagRows = tags.slice(0, tagCap).map((tag) => ({
+    tag,
+    item: {
+      key: `tag:${tag.label}`,
+      predicate: { type: 'tag', value: tag.label, exclude: false },
+      start: tag.start,
+    } as SuggestionItem,
+  }));
+  const categoryRows = matchedCategories.map(
+    (c): SuggestionItem => ({
+      key: `cat:${c.label}`,
+      predicate: { type: 'category', value: c.label, exclude: false },
+    })
+  );
+  const orientationRows = matchedOrientations.map(
+    (v): SuggestionItem => ({
+      key: `orient:${v}`,
+      predicate: { type: 'orientation', value: v, exclude: false },
+    })
+  );
+  // Rows for an earlier term can't be moved to: they are about to change
+  // under the key press.
+  const items = stale
+    ? []
+    : [...tagRows.map((r) => r.item), ...categoryRows, ...orientationRows];
 
-  // Ordered, navigable items — must mirror the render order below so arrow-key
-  // navigation lines up with what the user sees.
-  const items: SuggestionItem[] = [
-    ...matchedCategories.map((c) => ({
-      key: CAT_KEY(c.label),
-      predicate: { type: 'category', value: c.label, exclude: false } as Predicate,
-    })),
-    ...matchedOrientations.map((v) => ({
-      key: ORIENT_KEY(v),
-      predicate: { type: 'orientation', value: v, exclude: false } as Predicate,
-    })),
-    {
-      key: PATH_ADD_KEY,
-      predicate: { type: 'path', value: text, exclude: false } as Predicate,
-    },
-    {
-      key: DESC_ADD_KEY,
-      predicate: { type: 'description', value: text, exclude: false } as Predicate,
-    },
-    {
-      key: HASH_ADD_KEY,
-      predicate: { type: 'hash', value: text, exclude: false } as Predicate,
-    },
-  ];
-
-  // Report the ordered items to the parent. Keyed on the (key + value)
-  // signature so it only fires when the set actually changes — a fresh `items`
-  // array every render would otherwise loop with the parent's setState. The
-  // callback is read through a ref so its identity changing doesn't re-run it.
+  // Report the ordered items to the parent. Keyed on a signature so it only
+  // fires when the set actually changes — a fresh `items` array every render
+  // would otherwise loop with the parent's setState.
   const onItemsChangeRef = useRef(onItemsChange);
   onItemsChangeRef.current = onItemsChange;
-  const itemsSignature = items
-    .map((i) => `${i.key}=${i.predicate?.value ?? ''}`)
-    .join('|');
+  const itemsSignature = items.map((i) => `${i.key}@${i.start ?? ''}`).join('|');
   useEffect(() => {
-    onItemsChangeRef.current?.(items);
+    onItemsChangeRef.current(items);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [itemsSignature]);
+  // The rows are gone with this component; so is anything to move to.
+  useEffect(() => () => onItemsChangeRef.current([]), []);
 
-  const rowClass = (key: string) =>
-    `suggestion-row${highlightedKey === key ? ' highlighted' : ''}`;
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!highlightedKey) return;
+    rootRef.current
+      ?.querySelector('.suggestion-row.highlighted')
+      ?.scrollIntoView?.({ block: 'nearest' });
+  }, [highlightedKey]);
+
+  const rowProps = (item: SuggestionItem, extra = '') => ({
+    className: `suggestion-row${extra}${
+      highlightedKey === item.key ? ' highlighted' : ''
+    }`,
+    // Keep the caret in the line.
+    onMouseDown: (e: React.MouseEvent) => e.preventDefault(),
+    onClick: () => onTake(item),
+  });
 
   return (
-    <div className="suggestion-sections">
-      {matchedCategories.length > 0 && (
+    <div className="suggestion-sections" ref={rootRef}>
+      {tagRows.length > 0 && (
+        <div className="suggestion-section">
+          <div className="suggestion-section-label">Tags</div>
+          {tagRows.map(({ tag, item }) => (
+            <div
+              key={item.key}
+              title={displayTagLabel(tag.label)}
+              {...rowProps(item, ' suggestion-tag')}
+            >
+              <span className="suggestion-prefix">#</span>
+              <span className="suggestion-value">
+                {displayTagLabel(tag.label)}
+              </span>
+              {tag.category && (
+                <span className="suggestion-meta">{tag.category}</span>
+              )}
+              {onApplyTag && (
+                <button
+                  type="button"
+                  className="suggestion-apply"
+                  title={`Apply "${tag.label}" to the current item`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onApplyTag(tag);
+                  }}
+                >
+                  <TagPlusIcon />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {categoryRows.length > 0 && (
         <div className="suggestion-section">
           <div className="suggestion-section-label">Categories</div>
-          {matchedCategories.map((c) => (
+          {categoryRows.map((item) => (
             <div
-              key={c.label}
-              className={`${rowClass(CAT_KEY(c.label))} suggestion-row-category`}
-              onMouseEnter={() => onHighlightKey?.(CAT_KEY(c.label))}
-              onClick={() =>
-                onAdd({ type: 'category', value: c.label, exclude: false })
-              }
+              key={item.key}
+              {...rowProps(item, ' suggestion-row-category')}
             >
               <span className="suggestion-prefix">in:</span>
-              <span className="suggestion-value">{c.label}</span>
-              <CategoryCount label={c.label} />
+              <span className="suggestion-value">{item.predicate?.value}</span>
+              <CategoryCount
+                label={item.predicate?.value ?? ''}
+                enabled={debouncedText === active.word}
+              />
             </div>
           ))}
         </div>
       )}
 
-      {matchedOrientations.length > 0 && (
+      {orientationRows.length > 0 && (
         <div className="suggestion-section">
           <div className="suggestion-section-label">Orientation</div>
-          {matchedOrientations.map((v) => (
-            <div
-              key={v}
-              className={rowClass(ORIENT_KEY(v))}
-              onMouseEnter={() => onHighlightKey?.(ORIENT_KEY(v))}
-              onClick={() =>
-                onAdd({ type: 'orientation', value: v, exclude: false })
-              }
-            >
+          {orientationRows.map((item) => (
+            <div key={item.key} {...rowProps(item)}>
               <span className="suggestion-prefix">orientation:</span>
-              <span className="suggestion-value">{v}</span>
+              <span className="suggestion-value">{item.predicate?.value}</span>
             </div>
           ))}
         </div>
       )}
-
-      <div className="suggestion-section">
-        <div className="suggestion-section-label">Paths</div>
-        <div
-          className={`${rowClass(PATH_ADD_KEY)} suggestion-add-row`}
-          onMouseEnter={() => onHighlightKey?.(PATH_ADD_KEY)}
-          onClick={() => onAdd({ type: 'path', value: text, exclude: false })}
-        >
-          <span className="suggestion-add-badge">+</span>
-          <span className="suggestion-value">
-            path contains &quot;{text}&quot;
-          </span>
-        </div>
-      </div>
-
-      <div className="suggestion-section">
-        <div className="suggestion-section-label">Description</div>
-        <div
-          className={`${rowClass(DESC_ADD_KEY)} suggestion-add-row`}
-          onMouseEnter={() => onHighlightKey?.(DESC_ADD_KEY)}
-          onClick={() =>
-            onAdd({ type: 'description', value: text, exclude: false })
-          }
-        >
-          <span className="suggestion-add-badge">+</span>
-          <span className="suggestion-value">
-            description contains &quot;{text}&quot;
-          </span>
-        </div>
-      </div>
-
-      <div className="suggestion-section">
-        <div className="suggestion-section-label">Hash</div>
-        <div
-          className={`${rowClass(HASH_ADD_KEY)} suggestion-add-row`}
-          onMouseEnter={() => onHighlightKey?.(HASH_ADD_KEY)}
-          onClick={() => onAdd({ type: 'hash', value: text, exclude: false })}
-        >
-          <span className="suggestion-add-badge">+</span>
-          <span className="suggestion-value">
-            hash contains &quot;{text}&quot;
-          </span>
-        </div>
-      </div>
     </div>
   );
 }

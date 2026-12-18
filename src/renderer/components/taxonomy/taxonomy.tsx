@@ -8,8 +8,6 @@ import {
 } from 'react';
 import { useSelector } from '@xstate/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { debounce } from 'lodash';
-import { TAG_SEARCH_DEBOUNCE_MS } from '../../search/search-config';
 import { Tooltip } from 'react-tooltip';
 import { GlobalStateContext } from '../../state';
 import { getNextFilterMode } from '../../../settings';
@@ -42,17 +40,16 @@ import PeopleGrid, {
 import DuplicatesGrid, { DUPLICATES_CATEGORY } from './duplicates-grid';
 import './taxonomy.css';
 import Category, { SystemCategoryIcon } from './category';
-import SuggestionSections from './suggestion-sections';
+import SuggestionSections, {
+  type SuggestionItem,
+} from './suggestion-sections';
 import { invoke } from '../../platform';
 import QueryInput from '../query-input/QueryInput';
 import QueryHistorySection from '../query-input/query-history-section';
-import {
-  useTagSearch,
-  loadTagsForScope,
-  tagScopeQueryKey,
-} from '../../hooks/useTagSearch';
-import { useMeaningMode } from '../../hooks/useMeaningMode';
-import useVisualSearchAvailable from '../../hooks/useVisualSearchAvailable';
+import { closeSuggestions } from '../../query/line-draft';
+import { useLineSuggestions } from '../../hooks/useLineSuggestions';
+import { useRowHighlight } from '../../hooks/useRowHighlight';
+import { useSearchLine } from '../../hooks/useSearchLine';
 import { useFilterHistory } from '../../hooks/useFilterHistory';
 import { useSearchActivity } from '../../hooks/useSearchActivity';
 import SearchStatus from '../controls/search-status';
@@ -64,7 +61,7 @@ type Concept = {
   label: string;
   category: string;
   weight: number;
-  // Optional so the shared useTagSearch results (TagConcept, description?:) are
+  // Optional so the shared useLineSuggestions results (TagConcept, description?:) are
   // assignable to Concept-typed row renderers.
   description?: string;
   // Tag group within the category; only the per-category load carries it.
@@ -127,17 +124,9 @@ async function loadTagGroups(categoryLabel: string): Promise<TagGroup[]> {
   return Array.isArray(result) ? (result as TagGroup[]) : [];
 }
 
-// The sidebar deliberately searches EVERYTHING, machine-suggested tags
-// included — it is the surface for exploring the whole taxonomy, and the cost
-// is paid lazily (the query below is gated on the search input gaining focus).
-// The command palette uses the 'curated' scope instead. Shared loader + key
-// with useTagSearch so the sidebar's fetch and its type-ahead index are one
-// request, not two.
-const SIDEBAR_TAG_SCOPE = 'all' as const;
-
-async function loadAllTags(): Promise<Concept[]> {
-  return (await loadTagsForScope(SIDEBAR_TAG_SCOPE)) as Concept[];
-}
+// Tags the keyboard can move through in the suggestions column; the panes
+// beside it show every match.
+const SIDEBAR_TAG_CAP = 8;
 
 export default function Taxonomy() {
   const categoryListRef = useRef<HTMLDivElement>(null);
@@ -154,8 +143,6 @@ export default function Taxonomy() {
       return state.context.settings;
     });
 
-  // The unified query (chips) shown in QueryInput.
-  const query = useSelector(libraryService, (state) => state.context.query);
   // The library search in flight: busy input + status row under it.
   const search = useSearchActivity(libraryService);
   // Session filter-state history + base row, rendered as one more section of
@@ -166,10 +153,6 @@ export default function Taxonomy() {
   const canWrite = useSelector(
     libraryService,
     (state) => state.context.canWrite
-  );
-  const authToken = useSelector(
-    libraryService,
-    (state) => state.context.authToken
   );
   // Hidden tag groups (and their tags) stay out of the panel unless this
   // viewer setting brings them back.
@@ -186,49 +169,31 @@ export default function Taxonomy() {
     }
   );
 
-  // Two-tier search state: tagFilterInput updates on every keystroke so the
-  // input feels responsive; tagFilter is the debounced value dispatched to the
-  // search worker. The actual match runs off-thread in milliseconds, so the
-  // debounce only coalesces bursts of keystrokes; anything that queries the
-  // database off this text (SuggestionSections) applies its own, longer one.
-  // Results can't show before tagFilter is set, so this window IS the visible
-  // type-ahead latency — keep it short.
-  const [tagFilterInput, setTagFilterInput] = useState<string>('');
-  const [tagFilter, setTagFilter] = useState<string>('');
-  // "Search by meaning" mode: typed text commits as a visual: (text→image)
-  // predicate instead of filtering the tag tree. Shared + sticky with the
-  // command palette (useMeaningMode) — stays on until the user toggles it off.
-  const { meaningMode } = useMeaningMode();
-  // Vector search needs a reachable, logged-in media server (Electron); the
-  // ✨ toggle is hidden and meaning mode force-disabled without one.
-  const visualSearchAvailable = useVisualSearchAvailable(authToken);
+  // The search line, shared with the command palette.
+  const line = useSearchLine(libraryService);
   // Set once the search input has been focused. Used to warm the full-tag
   // fetch (and worker index) before the first keystroke so the initial search
   // isn't stalled waiting on the network. Stays true for the session — with
   // staleTime: Infinity the data is fetched at most once.
   const [searchFocused, setSearchFocused] = useState<boolean>(false);
-  const debouncedSetTagFilter = useRef(
-    debounce((value: string) => {
-      setTagFilter(value);
-    }, TAG_SEARCH_DEBOUNCE_MS)
-  );
-  useEffect(() => {
-    // In meaning mode the text drives a semantic query, not tag-tree filtering
-    // — drop any pending/active filter. (The toggle may flip from either this
-    // sidebar or the command palette; both arrive here via useMeaningMode.)
-    if (meaningMode) {
-      setTagFilter('');
-      debouncedSetTagFilter.current.cancel();
-      return;
-    }
-    debouncedSetTagFilter.current(tagFilterInput);
-  }, [tagFilterInput, meaningMode]);
-  useEffect(() => {
-    const debounced = debouncedSetTagFilter.current;
-    return () => {
-      debounced.cancel();
-    };
-  }, []);
+  // While a term is being typed the panel lists the tags that finish it.
+  // Running the line, Escape or choosing a category ends that.
+  const typed = line.dirty ? line.active : null;
+  const tagFilter = typed?.word ?? '';
+  // Tags come from the complete taxonomy, machine-suggested ones included,
+  // ranked off-thread.
+  const {
+    allTags,
+    suggestions: searchResults,
+    stale: searchStale,
+    loading: isLoadingAllTags,
+  } = useLineSuggestions(libraryService, typed, searchFocused || !!typed);
+  const [suggestionItems, setSuggestionItems] = useState<SuggestionItem[]>([]);
+  const highlight = useRowHighlight(suggestionItems, line.text);
+  const takeItem = (item: SuggestionItem) => {
+    highlight.clear();
+    if (item.predicate) line.take(item.predicate, item.start);
+  };
 
   const [addingTag, setAddingTag] = useState<boolean>(false);
   const [addingPerson, setAddingPerson] = useState<boolean>(false);
@@ -262,14 +227,10 @@ export default function Taxonomy() {
     });
   }
 
-  // User-initiated category click: clears any active search before switching
-  // categories so the picked category is what the user actually sees.
+  // User-initiated category click: ends the type-ahead so the picked category
+  // is what the user actually sees. The line keeps its text.
   function handleCategoryClick(category: string) {
-    if (tagFilterInput || tagFilter) {
-      setTagFilterInput('');
-      setTagFilter('');
-      debouncedSetTagFilter.current.cancel();
-    }
+    closeSuggestions();
     setActiveCategory(category);
   }
   // Three separate queries, all under the 'taxonomy' prefix so existing
@@ -306,18 +267,6 @@ export default function Taxonomy() {
     () => loadTagGroups(activeCategory),
     { enabled: groupsSupported && !!initSessionId, staleTime: Infinity }
   );
-
-  // Warmed as soon as the search input gains focus (or, as a fallback, on the
-  // first keystroke) so the fetch + worker indexing overlap with the user
-  // composing their query — by the time they type, the data is usually already
-  // cached and indexed, so the initial search isn't stalled on the network.
-  const { data: allTagsData, isFetching: isFetchingAllTags } = useQuery<
-    Concept[],
-    Error
-  >(tagScopeQueryKey(SIDEBAR_TAG_SCOPE, initSessionId), loadAllTags, {
-    enabled: (searchFocused || !!tagFilterInput) && !!initSessionId,
-    staleTime: Infinity,
-  });
 
   // Display categories alphabetically regardless of their stored weight order.
   // Weight still controls drag-reorder persistence and edit-modal logic; we
@@ -405,25 +354,12 @@ export default function Taxonomy() {
     }
   }
 
-  // Tag search runs through the shared singleton worker via useTagSearch. It
-  // takes the RAW input, not the debounced tagFilter: the hook applies its own
-  // short debounce, and stacking this component's 150ms on top of it was pure
-  // added latency once a search started answering in milliseconds. Explicitly
-  // the 'all' scope: the sidebar searches the complete taxonomy,
-  // machine-suggested tags included, unlike the command palette.
-  const tagSearchText = meaningMode ? '' : tagFilterInput;
-  const { results: searchResults } = useTagSearch(
-    tagSearchText,
-    !!tagSearchText,
-    SIDEBAR_TAG_SCOPE
-  );
-
   // People list (shared cache) so search results can tell which People
   // matches resolve to an actual person — those render as person cards; the
   // rest (server away, person row gone) stay ordinary tag cards.
   const { data: searchPeople } = usePeople(!!tagFilter);
 
-  const tags = useMemo(() => {
+  const tags = useMemo((): Concept[] => {
     if (tagFilter) {
       // Worker-ranked, pre-capped matches across all categories. Briefly empty
       // (or showing the prior query's results) until the worker responds —
@@ -467,9 +403,21 @@ export default function Taxonomy() {
       >
         <div className="search">
           <QueryInput
-            query={query}
-            textValue={tagFilterInput}
-            onTextChange={setTagFilterInput}
+            query={line.query}
+            textValue={line.text}
+            onTextChange={line.onChange}
+            caret={line.caret}
+            onCaretChange={line.onCaretChange}
+            onSubmit={line.submit}
+            dirty={line.dirty}
+            notices={line.notices}
+            resultNavCount={suggestionItems.length}
+            resultHighlighted={!!highlight.highlighted}
+            onResultNavMove={highlight.move}
+            onResultNavSubmit={() => {
+              if (highlight.highlighted) takeItem(highlight.highlighted);
+            }}
+            onEscape={closeSuggestions}
             filteringMode={filteringMode}
             onCycleFilterMode={() =>
               libraryService.send({
@@ -478,26 +426,6 @@ export default function Taxonomy() {
               })
             }
             onFocus={() => setSearchFocused(true)}
-            onSubmitText={() => {
-              // Commit the top tag suggestion as a predicate, then clear text.
-              const top = searchResults[0];
-              if (top) {
-                libraryService.send({
-                  type: 'ADD_PREDICATE',
-                  data: {
-                    predicate: {
-                      type: 'tag',
-                      value: top.label,
-                      exclude: false,
-                      join: filteringMode === 'OR' ? 'OR' : 'AND',
-                    },
-                  },
-                });
-                setTagFilterInput('');
-                setTagFilter('');
-                debouncedSetTagFilter.current.cancel();
-              }
-            }}
             onRemovePredicate={(key) =>
               libraryService.send({
                 type: 'REMOVE_PREDICATE',
@@ -508,12 +436,6 @@ export default function Taxonomy() {
               libraryService.send({
                 type: 'TOGGLE_EXCLUDE',
                 data: { key },
-              })
-            }
-            onSetPredicateJoin={(key, join) =>
-              libraryService.send({
-                type: 'SET_PREDICATE_JOIN',
-                data: { key, join },
               })
             }
             onWidenPredicate={(key) =>
@@ -552,37 +474,13 @@ export default function Taxonomy() {
                 data: { key, mode },
               })
             }
-            onSubmitVisual={
-              visualSearchAvailable
-                ? (t) => {
-                    libraryService.send({
-                      type: 'ADD_PREDICATE',
-                      data: {
-                        predicate: {
-                          type: 'visual',
-                          value: t,
-                          exclude: false,
-                          join: filteringMode === 'OR' ? 'OR' : 'AND',
-                        },
-                      },
-                    });
-                    setTagFilterInput('');
-                    setTagFilter('');
-                    debouncedSetTagFilter.current.cancel();
-                  }
-                : undefined
-            }
+            canSearchByMeaning={line.visualSearchAvailable}
             onClearText={() => {
-              setTagFilterInput('');
-              setTagFilter('');
-              debouncedSetTagFilter.current.cancel();
+              line.clearText();
               setEditingTag(null);
             }}
             onClearAll={() => {
-              libraryService.send({ type: 'CLEAR_QUERY' });
-              setTagFilterInput('');
-              setTagFilter('');
-              debouncedSetTagFilter.current.cancel();
+              line.clearAll();
               setEditingTag(null);
             }}
             disabled={isDisabled}
@@ -797,7 +695,7 @@ export default function Taxonomy() {
             // Groups are waited for too, so a grouped category doesn't flash
             // flat for a frame before its headers arrive.
             const isLoadingTags = tagFilter
-              ? allTagsData === undefined && isFetchingAllTags
+              ? isLoadingAllTags
               : (activeCategoryTags === undefined && isFetchingCategoryTags) ||
                 (groupsSupported &&
                   activeCategoryGroups === undefined &&
@@ -949,7 +847,7 @@ export default function Taxonomy() {
               />
             ) : null;
 
-          const showSuggestions = !!tagFilter;
+          const showSuggestions = !!typed;
           const hasResults = resultsEl !== null || peopleEl !== null;
           const wrapperClass = [
             'search-results',
@@ -972,46 +870,29 @@ export default function Taxonomy() {
                     {resultsEl}
                   </div>
                 )}
-                {showSuggestions && (
+                {typed && (
                   <div className="suggestions-pane">
                     <SuggestionSections
-                      text={tagFilter}
+                      active={typed}
+                      tags={searchResults}
+                      tagCap={SIDEBAR_TAG_CAP}
+                      stale={searchStale}
                       categories={categories ?? []}
-                      onAdd={(predicate) =>
-                        libraryService.send({
-                          type: 'ADD_PREDICATE',
-                          data: {
-                            predicate: {
-                              ...predicate,
-                              join: filteringMode === 'OR' ? 'OR' : 'AND',
-                            },
-                          },
-                        })
-                      }
+                      onTake={takeItem}
+                      onItemsChange={setSuggestionItems}
+                      highlightedKey={highlight.highlighted?.key ?? null}
                     />
                     {/* Session filter-state history, in-flow with the other
                         type-ahead sections (it used to be a dropdown that
-                        covered the updating results). Applying an entry (or
-                        the base row) replaces the whole query, so the typed
-                        text is cleared alongside. */}
+                        covered the updating results). */}
                     <QueryHistorySection
-                      query={query}
+                      query={line.query}
                       text={tagFilter}
                       history={filterHistory.history}
-                      onApplyHistory={(entry) => {
-                        filterHistory.onApplyHistory(entry);
-                        setTagFilterInput('');
-                        setTagFilter('');
-                        debouncedSetTagFilter.current.cancel();
-                      }}
+                      onApplyHistory={filterHistory.onApplyHistory}
                       baseLabel={filterHistory.baseLabel}
                       baseCount={filterHistory.baseCount}
-                      onApplyBase={() => {
-                        filterHistory.onApplyBase();
-                        setTagFilterInput('');
-                        setTagFilter('');
-                        debouncedSetTagFilter.current.cancel();
-                      }}
+                      onApplyBase={filterHistory.onApplyBase}
                     />
                   </div>
                 )}
@@ -1060,17 +941,17 @@ export default function Taxonomy() {
       {editingTag ? (() => {
         // The tag being edited may live outside the active category — in
         // search mode `activeCategory` is intentionally cleared, so fall back
-        // to allTagsData to recover the tag's real category. That list is thin
+        // to allTags to recover the tag's real category. That list is thin
         // (no descriptions), so the description below is only a head start:
         // NewTagModal fetches the authoritative value for the tag it opens on.
         // categoryLabel isn't used by the edit flow itself (only the create
         // flow consumes it for cache keys), but we pass the real category for
         // correctness.
-        const editingTagConcept =
+        const editingTagConcept: Concept | null =
           (activeCategoryTags || []).find(
             (t: Concept) => t.label === editingTag
           ) ||
-          (allTagsData || []).find(
+          (allTags ?? []).find(
             (t: Concept) => t.label === editingTag
           ) ||
           null;
