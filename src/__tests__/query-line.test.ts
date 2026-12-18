@@ -142,6 +142,13 @@ describe('parseLine', () => {
     ]);
   });
 
+  it('reads curly quotes inside straight ones as part of the name', () => {
+    expect(parse('"say “hi”$" smile$')).toEqual([
+      { type: 'tag', value: 'say “hi”', unresolved: true },
+      { type: 'tag', value: 'smile' },
+    ]);
+  });
+
   it('keeps one of a repeated term', () => {
     expect(parse('smile smile -smile')).toEqual([
       term('smile'), term('smile', { exclude: true }),

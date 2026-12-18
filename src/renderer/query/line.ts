@@ -128,6 +128,10 @@ function tokenize(text: string): Token[] {
   const tokens: Token[] = [];
   let token: Token | null = null;
   let quoted = false;
+  // Straight quotes, the ones this file writes, are closed by straight ones
+  // only, so a name with curly quotes in it can be written too.
+  let curly = false;
+  const closes = (c: string) => c === '"' || (curly && isQuote(c));
   for (let i = 0; i < text.length; i += 1) {
     const c = text[i];
     if (!quoted && (/\s/.test(c) || c === ',')) {
@@ -138,12 +142,13 @@ function tokenize(text: string): Token[] {
       token = { start: i, end: i, chars: [] };
       tokens.push(token);
     }
-    if (isQuote(c)) {
-      if (quoted && i + 1 < text.length && isQuote(text[i + 1])) {
+    if (quoted ? closes(c) : isQuote(c)) {
+      if (quoted && i + 1 < text.length && closes(text[i + 1])) {
         token.chars.push({ c: '"', quoted: true });
         i += 1;
       } else {
         quoted = !quoted;
+        curly = c !== '"';
       }
     } else {
       token.chars.push({ c, quoted });
