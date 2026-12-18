@@ -216,9 +216,16 @@ export function takeSuggestion(
   const shown = shownLine(query);
   const typed = termAt(shown.text, shown.caret, context);
   if (!typed) return;
+  // A row can be clicked just after the caret has moved to another term; the
+  // place it was listed for is not this term's then.
+  const from = typed.phrases.some(
+    (p) => p.start === start && fold(suggestion.value).includes(fold(p.word))
+  )
+    ? (start as number)
+    : typed.start;
   const next = replaceTerm(
     shown.text,
-    { start: start ?? typed.start, end: typed.end },
+    { start: from, end: typed.end },
     lineFromPredicates([
       {
         ...suggestion,

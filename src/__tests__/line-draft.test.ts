@@ -165,6 +165,19 @@ describe('taking a suggestion', () => {
     expect(shownLine(query)).toMatchObject({ text: expected, caret: expected.length, open: false });
   });
 
+  it('replaces only the term at the caret when the row was listed for another', () => {
+    const query = q('');
+    type(query, 'long ha -smile lo');
+    takeSuggestion(query, tagItem('long hair'), 0);
+    expect(shownLine(query).text).toBe('long ha -smile "long hair$" ');
+
+    // Plain words all the way, so the old start is a possible one here too.
+    const plain = q('');
+    type(plain, 'long ha smile');
+    takeSuggestion(plain, tagItem('long hair'), 0);
+    expect(shownLine(plain).text).toBe('long ha "long hair$" ');
+  });
+
   it('does nothing when nothing is being typed there', () => {
     const query = q('');
     type(query, 'smile ');
