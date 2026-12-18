@@ -24,6 +24,8 @@ export type ShowFileInfoOptions = 'all' | 'list' | 'detail' | 'none';
 
 export type ControlMode = 'mouse' | 'touchpad';
 
+export type SimilarBarOption = 'right' | 'left' | 'off';
+
 export type LibraryLayout = 'left' | 'bottom';
 
 export type ListImageCache =
@@ -65,7 +67,9 @@ export type SettingKey =
   | 'descriptionOverlaySize'
   | 'descriptionOverlayPadding'
   | 'showNewJobOutput'
-  | 'groupSimilar';
+  | 'groupSimilar'
+  | 'similarBar'
+  | 'similarThreshold';
 
 export type LayoutModeOption = 'grid' | 'masonry';
 
@@ -108,6 +112,8 @@ export type Settings = {
   descriptionOverlayPadding: number;
   showNewJobOutput: boolean;
   groupSimilar: boolean;
+  similarBar: SimilarBarOption;
+  similarThreshold: number;
 };
 
 export const SCALE_MODES = {
@@ -645,6 +651,42 @@ export const GROUP_SIMILAR = {
   },
 };
 
+// The faded column of look-alikes beside the open image.
+export const SIMILAR_BAR = {
+  title: 'Similar Images Bar',
+  reload: false,
+  display: 'general',
+  options: {
+    right: {
+      label: 'Right',
+      value: 'right',
+    },
+    left: {
+      label: 'Left',
+      value: 'left',
+    },
+    off: {
+      label: 'Off',
+      value: 'off',
+    },
+  },
+};
+
+export const SIMILAR_THRESHOLD = {
+  title: 'Similarity (%)',
+  reload: false,
+  display: 'general',
+  options: {
+    percent: {
+      label: '98',
+      value: 98,
+      increment: 1,
+      min: 80,
+      max: 100,
+    },
+  },
+};
+
 // Shows the media description as a closed-caption-style overlay across the
 // bottom of the detail view.
 export const SHOW_DESCRIPTION_OVERLAY = {
@@ -801,4 +843,6 @@ export const SETTINGS: SettingsObject = {
   descriptionOverlayPadding: DESCRIPTION_OVERLAY_PADDING,
   showNewJobOutput: SHOW_NEW_JOB_OUTPUT,
   groupSimilar: GROUP_SIMILAR,
+  similarBar: SIMILAR_BAR,
+  similarThreshold: SIMILAR_THRESHOLD,
 };

@@ -1,5 +1,6 @@
 import path from 'path-browserify';
 import type { FilterOption, SortByOption } from 'settings';
+import type { SimilarView } from './components/detail/similar-bar-items';
 import { hasSimilarity } from './components/controls/context-query';
 import filter from './filter';
 import { findPathIndex } from './library-cursor';
@@ -89,11 +90,34 @@ export function viewSize(context: ViewContext): string {
   return files > listed ? `${items} (${files} files)` : items;
 }
 
+type CursorContext = ViewContext & {
+  cursor: number;
+  similarView?: SimilarView | null;
+  /** Whether a large picture is open, which can show a look-alike. */
+  pictureOpen?: boolean;
+};
+
 /** The listed item the cursor is on. */
-export function currentItem(
-  context: ViewContext & { cursor: number }
-): Item | undefined {
+export function listedItem(context: CursorContext): Item | undefined {
   return libraryView(context)?.[context.cursor];
+}
+
+/**
+ * The look-alike shown in place of the listed item, if there is one. Without a
+ * large picture nothing shows it, and it must not be what Delete acts on.
+ */
+export function shownSimilar(context: CursorContext): Item | null {
+  const view = context.similarView;
+  if (!view?.shown || !context.pictureOpen) return null;
+  return listedItem(context)?.path === view.opened ? view.shown : null;
+}
+
+/**
+ * The file on screen: the listed item, or the one of its look-alikes the user
+ * moved to. Everything that acts on the current file acts on this one.
+ */
+export function currentItem(context: CursorContext): Item | undefined {
+  return shownSimilar(context) ?? listedItem(context);
 }
 
 /** Where a file is listed, or the item that stands for its set; else -1. */

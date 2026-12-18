@@ -50,10 +50,20 @@ import { movedPath, moveRange } from './media-path';
 import { passesTypeFilter } from './filter';
 import {
   currentItem,
+  fullView,
   groupsSimilar,
   libraryView,
+  listedItem,
+  shownSimilar,
   viewIndexOf,
 } from './library-view';
+import {
+  setSimilar,
+  showSimilar,
+  SimilarView,
+  stepSimilar,
+} from './components/detail/similar-bar-items';
+import { samePath } from './media-changes';
 import { indexSimilarSets, SimilarSets } from './similar-sets';
 import { appendUnique } from './scan-index';
 import {
@@ -124,6 +134,14 @@ type LibraryState = {
   settledQuery: Query;
   // Look-alikes to list as one item; null until they are loaded.
   similarSets: SimilarSets | null;
+  // The files of the side bar, and which one is on screen in place of the
+  // item at the cursor. Read it through library-view.ts's currentItem.
+  similarView: SimilarView | null;
+  // Whether the side bar's large picture is open (see shownSimilar).
+  pictureOpen: boolean;
+  // Files deleted since the start: a stored set, or a lookup still under way,
+  // can list them yet.
+  removedPaths: string[];
   // When the in-flight search started (entry of runningQuery/loadingFromDB).
   // Only meaningful while one is running.
   queryStartedAt: number;
@@ -312,6 +330,7 @@ function finishFsScan(
 
   let finalCursor = fallbackCursor;
   let openPath: string | undefined;
+  let { similarView } = context;
   if (Array.isArray(lib) && lib.length > 0) {
     // Seed with the id the view will actually render under: for
     // shuffle/battle the order depends on it, so a throwaway id here would
@@ -333,6 +352,7 @@ function finishFsScan(
       const idx = viewIndexOf(scanned, p);
       if (idx !== -1) {
         finalCursor = idx;
+        similarView = showHidden(scanned, idx, p);
         break;
       }
     }
@@ -348,6 +368,7 @@ function finishFsScan(
     library: lib,
     libraryLoadId: newLibraryLoadId,
     cursor: finalCursor,
+    similarView,
     settings: {
       ...context.settings,
       sortBy: restoredSortBy,
@@ -423,7 +444,14 @@ const setLibrary = assign<LibraryState, AnyEventObject>({
     };
     if (context.pinnedPath) {
       const idx = viewIndexOf(loaded, context.pinnedPath);
-      if (idx >= 0) cursor = idx;
+      if (idx >= 0) {
+        cursor = idx;
+        (event as any).__similarView = showHidden(
+          loaded,
+          idx,
+          context.pinnedPath
+        );
+      }
     }
     (event as any).__cursor = cursor;
     // Update library and cursor data using session store (async, debounced)
@@ -435,6 +463,8 @@ const setLibrary = assign<LibraryState, AnyEventObject>({
   },
   libraryLoadId: (_, event) => (event as any).__newLoadId ?? newLoadId(),
   cursor: (_, event) => (event as any).__cursor ?? event.data.cursor,
+  similarView: (context, event) =>
+    (event as any).__similarView ?? context.similarView,
   // Consumed: the pin was for this load only.
   pinnedPath: () => null,
 });
@@ -453,44 +483,114 @@ const captureFsBase = assign<LibraryState, AnyEventObject>({
     c.currentStateType === 'fs' ? c.initialFile : c.previousInitialFile,
 });
 
+const itemOf = (context: LibraryState) => (filePath: string) =>
+  context.library.find((item) => item.path === filePath && !item.timeStamp) ?? {
+    path: filePath,
+    mtimeMs: 0,
+  };
+
+/**
+ * The side bar after going to `target`, listed at `cursor`: if it is hidden
+ * behind another file there, the bar shows it in that one's place.
+ */
+const showHidden = (
+  context: LibraryState,
+  cursor: number,
+  target: string | undefined
+): SimilarView | null => {
+  const listed = libraryView(context)[cursor]?.path;
+  const view = context.similarView;
+  if (!target || !listed) return view;
+  if (samePath(target, listed)) return view && { ...view, shown: null };
+  return showSimilar(
+    setSimilar(null, listed, [target]),
+    target,
+    itemOf(context)
+  );
+};
+
 // Listing look-alikes as one item makes the cursor's place depend on which
 // files are left: removing one can bring another of its set up elsewhere, and
-// the sets can load, change or be switched off while a picture is open. These
-// two run before and after such a change. notePlace remembers the list (on the
-// event, as setLibrary does), keepPlace puts the cursor on the same file, or
-// its set's item, or whatever followed it.
-const notePlace = (always: boolean) =>
+// the sets can load, change or be switched off while a picture is open. The
+// note actions run before such a change and keepPlace after it. They remember
+// the list and the file to stay on (on the event, as setLibrary does);
+// keepPlace puts the cursor on that file, or its set's item, or whatever
+// followed it.
+type Place = { view: Item[]; cursor: number; path?: string; show: boolean };
+
+// The grouping changes: the picture on screen stays there, even if another
+// one now stands for it in the list.
+const noteOnScreen = (applies: (event: AnyEventObject) => boolean) =>
   assign<LibraryState, AnyEventObject>((context, event) => {
-    (event as any).__place =
-      always || groupsSimilar(context)
-        ? { view: libraryView(context), cursor: context.cursor }
-        : null;
+    const place: Place | null = applies(event)
+      ? {
+          view: libraryView(context),
+          cursor: context.cursor,
+          path: currentItem(context)?.path,
+          show: true,
+        }
+      : null;
+    (event as any).__place = place;
     return {};
   });
 
-// Only the setting that changes the grouping itself.
-const notePlaceForGrouping = assign<LibraryState, AnyEventObject>(
-  (context, event) => {
-    (event as any).__place =
-      event.data?.groupSimilar !== undefined
-        ? { view: libraryView(context), cursor: context.cursor }
-        : null;
-    return {};
-  }
-);
+// Files are removed: back to the listed item, or the next best of its set.
+// Lists without groups have their own rule for the cursor, which counts on
+// the removed file being in the list; one from the side bar may not be.
+const noteRemoval = assign<LibraryState, AnyEventObject>((context, event) => {
+  const data = event.data ?? {};
+  const gone: string[] = data.path
+    ? [data.path]
+    : data.paths ?? data.removed ?? [];
+  const place: Place | null =
+    groupsSimilar(context) || shownSimilar(context)
+      ? {
+          view: libraryView(context),
+          cursor: context.cursor,
+          path: listedItem(context)?.path,
+          show: false,
+        }
+      : null;
+  (event as any).__place = place;
+  const view = context.similarView;
+  const isGone = new Set(gone);
+  return {
+    removedPaths: [...context.removedPaths, ...gone],
+    similarView: view && {
+      ...view,
+      paths: view.paths.filter((p) => !isGone.has(p)),
+      shown: view.shown && isGone.has(view.shown.path) ? null : view.shown,
+    },
+  };
+});
+
+// Merge deletes selected files: none may be one that grouping has just hidden.
+const withoutHidden = (context: LibraryState, selection: string[]) => {
+  if (!selection?.length || !groupsSimilar(context)) return selection;
+  const listed = new Set(libraryView(context).map((item) => item.path));
+  const all = new Set(fullView(context).map((item) => item.path));
+  return selection.filter((p) => listed.has(p) || !all.has(p));
+};
 
 const keepPlace = assign<LibraryState, AnyEventObject>((context, event) => {
-  const place = (event as any).__place as {
-    view: Item[];
-    cursor: number;
-  } | null;
+  const place = (event as any).__place as Place | null;
   if (!place) return {};
-  let cursor = viewIndexOf(context, place.view[place.cursor]?.path);
+  let cursor = viewIndexOf(context, place.path);
   if (cursor < 0) {
     const view = libraryView(context);
     const at = new Map(view.map((item, i) => [item, i]));
     const next = place.view.slice(place.cursor).find((item) => at.has(item));
     cursor = next ? at.get(next)! : Math.max(0, view.length - 1);
+  } else if (place.show) {
+    updatePersistedCursor(context, cursor);
+    return {
+      cursor,
+      similarView: showHidden(context, cursor, place.path),
+      contextPalette: {
+        ...context.contextPalette,
+        selection: withoutHidden(context, context.contextPalette.selection),
+      },
+    };
   }
   updatePersistedCursor(context, cursor);
   return { cursor };
@@ -747,7 +847,11 @@ const getInitialContext = (): LibraryState => {
     ['descriptionOverlayPadding', 4],
     ['showNewJobOutput', false],
     ['groupSimilar', true],
+    ['similarBar', 'right'],
+    ['similarThreshold', 98],
     ['incrementCursor', 'arrowright'],
+    ['previousSimilar', 'arrowup'],
+    ['nextSimilar', 'arrowdown'],
     ['decrementCursor', 'arrowleft'],
     ['toggleTagPreview', 'shift'],
     ['toggleTagAll', 'control'],
@@ -834,6 +938,9 @@ const getInitialContext = (): LibraryState => {
     queryHistory: [],
     settledQuery: { predicates: [] },
     similarSets: null,
+    similarView: null,
+    pictureOpen: false,
+    removedPaths: [],
     queryStartedAt: 0,
     scrollPosition: 0,
     previousScrollPosition: 0,
@@ -905,9 +1012,13 @@ const getInitialContext = (): LibraryState => {
       descriptionOverlayPadding: batched['descriptionOverlayPadding'] as number,
       showNewJobOutput: batched['showNewJobOutput'] as boolean,
       groupSimilar: batched['groupSimilar'] as boolean,
+      similarBar: batched['similarBar'] as Settings['similarBar'],
+      similarThreshold: batched['similarThreshold'] as number,
     },
     hotKeys: {
       incrementCursor: batched['incrementCursor'] as string,
+      previousSimilar: batched['previousSimilar'] as string,
+      nextSimilar: batched['nextSimilar'] as string,
       decrementCursor: batched['decrementCursor'] as string,
       toggleTagPreview: batched['toggleTagPreview'] as string,
       toggleTagAll: batched['toggleTagAll'] as string,
@@ -1346,7 +1457,7 @@ export const libraryMachine = createMachine(
           },
           CHANGE_SETTING: {
             actions: [
-              notePlaceForGrouping,
+              noteOnScreen((event) => event.data?.groupSimilar !== undefined),
               assign<LibraryState, AnyEventObject>({
                 settings: (context, event) => {
                   const processedData = { ...event.data };
@@ -1797,6 +1908,9 @@ export const libraryMachine = createMachine(
                 updatePersistedCursor(context, cursor);
                 return cursor;
               },
+              // Picking the item means the item, not the look-alike shown.
+              similarView: (context) =>
+                context.similarView && { ...context.similarView, shown: null },
               scrollToCursorEventId: (context, event) =>
                 event.scrollToView ? uniqueId() : context.scrollToCursorEventId,
               videoPlayer: (context) => ({
@@ -1807,12 +1921,48 @@ export const libraryMachine = createMachine(
           },
           SIMILAR_SETS_LOADED: {
             actions: [
-              notePlace(true),
+              noteOnScreen(() => true),
               assign<LibraryState, AnyEventObject>({
                 similarSets: (_context, event) => indexSimilarSets(event.data),
               }),
               keepPlace,
             ],
+          },
+          // The side bar's files, from similar-bar.tsx. It reports for the item
+          // it was drawn with, which may have been left by now.
+          SIMILAR_FILES: {
+            cond: (context, event) =>
+              event.opened === listedItem(context)?.path,
+            actions: assign<LibraryState, AnyEventObject>({
+              pictureOpen: () => true,
+              similarView: (context, event) => {
+                const gone = new Set(context.removedPaths);
+                return setSimilar(
+                  context.similarView,
+                  event.opened,
+                  (event.paths as string[]).filter((p) => !gone.has(p))
+                );
+              },
+            }),
+          },
+          SIMILAR_STEP: {
+            cond: (context) => context.pictureOpen,
+            actions: assign<LibraryState, AnyEventObject>({
+              similarView: (context, event) =>
+                stepSimilar(context.similarView, event.delta, itemOf(context)),
+            }),
+          },
+          SIMILAR_SHOW: {
+            actions: assign<LibraryState, AnyEventObject>({
+              similarView: (context, event) =>
+                showSimilar(context.similarView, event.path, itemOf(context)),
+            }),
+          },
+          SIMILAR_CLOSE: {
+            actions: assign<LibraryState, AnyEventObject>({
+              pictureOpen: () => false,
+              similarView: () => null,
+            }),
           },
           CLEAR_SCROLL_TO_CURSOR: {
             actions: assign<LibraryState, AnyEventObject>({
@@ -1830,16 +1980,14 @@ export const libraryMachine = createMachine(
                   ? revealPastTypeFilter(context, event.currentItem?.path)
                   : {}
               ),
-              assign<LibraryState, AnyEventObject>({
-                cursor: (context, event) => {
-                  const cursor = viewIndexOf(
-                    context,
-                    event.currentItem?.path
-                  );
-                  const finalCursor = cursor > -1 ? cursor : 0;
-                  updatePersistedCursor(context, finalCursor);
-                  return finalCursor;
-                },
+              assign<LibraryState, AnyEventObject>((context, event) => {
+                const target = event.currentItem?.path;
+                const index = viewIndexOf(context, target);
+                const cursor = index > -1 ? index : 0;
+                updatePersistedCursor(context, cursor);
+                return index > -1
+                  ? { cursor, similarView: showHidden(context, cursor, target) }
+                  : { cursor };
               }),
             ],
           },
@@ -1884,6 +2032,10 @@ export const libraryMachine = createMachine(
                 return {
                   library,
                   libraryLoadId: loadId,
+                  similarView:
+                    idx > -1
+                      ? showHidden(revealed, idx, paths[0])
+                      : context.similarView,
                   // In-place edit of the current view, not a navigation: keep
                   // the list's scroll position (same contract as DELETE_FILE).
                   preserveScrollFromLoadId: added
@@ -2499,7 +2651,7 @@ export const libraryMachine = createMachine(
                   },
                   cursor: {
                     cursor: context.cursor,
-                    path: currentItem(context)?.path,
+                    path: listedItem(context)?.path,
                   },
                 });
               },
@@ -2568,7 +2720,7 @@ export const libraryMachine = createMachine(
               DELETE_FILE: {
                 cond: (context: LibraryState) => context.canWrite,
                 actions: [
-                  notePlace(false),
+                  noteRemoval,
                   assign<LibraryState, AnyEventObject>({
                     library: (context, event) => {
                       try {
@@ -2634,7 +2786,7 @@ export const libraryMachine = createMachine(
               REMOVE_MERGED_FILES: {
                 cond: (context: LibraryState) => context.canWrite,
                 actions: [
-                  notePlace(false),
+                  noteRemoval,
                   assign<LibraryState, AnyEventObject>({
                     library: (context, event) => {
                       let lib = context.library;
@@ -2664,7 +2816,7 @@ export const libraryMachine = createMachine(
               FORGET_FILE: {
                 cond: (context: LibraryState) => context.canWrite,
                 actions: [
-                  notePlace(false),
+                  noteRemoval,
                   assign<LibraryState, AnyEventObject>({
                     library: (context, event) =>
                       libraryWithout(context.library, event.data.path),
@@ -2846,7 +2998,7 @@ export const libraryMachine = createMachine(
                   onDone: {
                     target: 'idle',
                     actions: [
-                      notePlace(false),
+                      noteRemoval,
                       assign<LibraryState, AnyEventObject>((context, event) => {
                         const { added, removed } = event.data as {
                           added: Item[];
@@ -3164,7 +3316,7 @@ export const libraryMachine = createMachine(
               DELETE_FILE: {
                 cond: (context: LibraryState) => context.canWrite,
                 actions: [
-                  notePlace(false),
+                  noteRemoval,
                   assign<LibraryState, AnyEventObject>({
                     library: (context, event) => {
                       try {
@@ -3230,7 +3382,7 @@ export const libraryMachine = createMachine(
               REMOVE_MERGED_FILES: {
                 cond: (context: LibraryState) => context.canWrite,
                 actions: [
-                  notePlace(false),
+                  noteRemoval,
                   assign<LibraryState, AnyEventObject>({
                     library: (context, event) => {
                       let lib = context.library;
@@ -3260,7 +3412,7 @@ export const libraryMachine = createMachine(
               FORGET_FILE: {
                 cond: (context: LibraryState) => context.canWrite,
                 actions: [
-                  notePlace(false),
+                  noteRemoval,
                   assign<LibraryState, AnyEventObject>({
                     library: (context, event) =>
                       libraryWithout(context.library, event.data.path),
@@ -3550,7 +3702,7 @@ const GlobalStateProviderInner = (props: Props) => {
       setSessionValue('cursor', {
         cursor,
         scrollPosition,
-        path: currentItem(context)?.path,
+        path: listedItem(context)?.path,
       });
       // Note: flushSession is async but beforeunload doesn't wait.
       // The session store on main process will handle this via 'before-quit' event.

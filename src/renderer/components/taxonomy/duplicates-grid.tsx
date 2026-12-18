@@ -22,7 +22,7 @@ import {
   mediaServerConfigured,
 } from '../../platform';
 import { subscribeStream } from '../../stream-bus';
-import { libraryView } from '../../library-view';
+import { currentItem, libraryView } from '../../library-view';
 import { getFileType, FileTypes } from '../../../file-types';
 import { Image } from '../media-viewers/image';
 import { Video } from '../media-viewers/video';
@@ -578,8 +578,7 @@ export default function DuplicatesGrid({
   // The item under the library cursor (same ordered view the list and the
   // detail panel use), so the active group can highlight what is on screen.
   const cursorPath = useSelector(libraryService, (s) => {
-    const view = libraryView(s.context);
-    return (view?.[s.context.cursor]?.path as string | undefined) ?? null;
+    return (currentItem(s.context)?.path as string | undefined) ?? null;
   });
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<ListStatus>('pending');

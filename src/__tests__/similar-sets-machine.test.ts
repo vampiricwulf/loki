@@ -68,11 +68,9 @@ jest.mock('../renderer/platform', () => ({
 }));
 
 import { interpret } from 'xstate';
-// eslint-disable-next-line import/first
 import { libraryMachine } from '../renderer/state';
 
-// eslint-disable-next-line import/first
-import { currentItem, libraryView } from '../renderer/library-view';
+import { currentItem, libraryView, listedItem } from '../renderer/library-view';
 
 const SETS = {
   runAt: 1,
@@ -110,8 +108,12 @@ async function start(sets: unknown = SETS) {
   return service;
 }
 const on = (service: any) => currentItem(service.state.context)?.path;
+const selected = (service: any) => listedItem(service.state.context)?.path;
 const listed = (service: any) =>
   libraryView(service.state.context).map((i) => i.path);
+// What the bar sends while a large picture is open.
+const openPicture = (service: any) =>
+  service.send('SIMILAR_FILES', { opened: selected(service), paths: [] });
 const goTo = (service: any, p: string) =>
   service.send('SET_CURSOR', { idx: listed(service).indexOf(p) });
 
@@ -129,11 +131,16 @@ describe('grouping similar files in the state machine', () => {
     expect(on(service)).toBe('/t/z.png');
   });
 
-  test('an open picture that becomes hidden hands over to its set', async () => {
+  test('an open picture that becomes hidden stays open, its set selected', async () => {
     const service = await start(null);
     goTo(service, '/t/b-mid.png');
+    openPicture(service);
     service.send({ type: 'SIMILAR_SETS_LOADED', data: SETS });
-    expect(on(service)).toBe('/t/k-big.png');
+    expect(selected(service)).toBe('/t/k-big.png');
+    expect(on(service)).toBe('/t/b-mid.png');
+    service.send('CHANGE_SETTING', { data: { groupSimilar: false } });
+    expect(selected(service)).toBe('/t/b-mid.png');
+    expect(on(service)).toBe('/t/b-mid.png');
   });
 
   test('switching grouping off and on stays on the picture', async () => {
@@ -180,16 +187,20 @@ describe('grouping similar files in the state machine', () => {
     expect(listed(service)).toEqual(['/t/b-mid.png', '/t/c.png', '/t/z.png']);
   });
 
-  test('a link to a hidden file lands on its set', async () => {
+  test('a link to a hidden file selects its set and shows the file', async () => {
     const service = await start();
+    openPicture(service);
     service.send('RESET_CURSOR', {
       currentItem: { path: '/t/y-small.png' },
       reveal: true,
     });
-    expect(on(service)).toBe('/t/k-big.png');
+    expect(selected(service)).toBe('/t/k-big.png');
+    expect(on(service)).toBe('/t/y-small.png');
     service.send('SET_CURSOR', { idx: 0 });
+    expect(on(service)).toBe('/t/a.png');
     service.send('REVEAL_NEW_MEDIA', { paths: ['/t/b-mid.png'] });
-    expect(on(service)).toBe('/t/k-big.png');
+    expect(selected(service)).toBe('/t/k-big.png');
+    expect(on(service)).toBe('/t/b-mid.png');
     expect(service.state.context.library).toHaveLength(6);
   });
 });
@@ -226,7 +237,9 @@ test('a restart reopens the picture that was open', async () => {
       })
     ).start();
     await new Promise((r) => setTimeout(r, 50));
-    expect(again.state.value).toMatchObject({ library: { loadedFromFS: 'idle' } });
+    expect(again.state.value).toMatchObject({
+      library: { loadedFromFS: 'idle' },
+    });
     expect(again.state.context.library).toHaveLength(6);
     expect(on(again)).toBe('/t/k-big.png');
     again.send({ type: 'SIMILAR_SETS_LOADED', data: SETS });
@@ -256,4 +269,132 @@ test('refreshing the folder keeps the picture', async () => {
     '/t/z.png',
   ]);
   expect(on(service)).toBe('/t/z.png');
+});
+
+// Delete, tags and ratings go to the current file, so that has to be one the
+// user can see: with no large picture open, the item selected in the list.
+describe('without a large picture', () => {
+  test('a file hidden by the sets is not the current one', async () => {
+    const service = await start(null);
+    goTo(service, '/t/b-mid.png');
+    service.send({ type: 'SIMILAR_SETS_LOADED', data: SETS });
+    expect(on(service)).toBe('/t/k-big.png');
+    service.send('SIMILAR_STEP', { delta: 1 });
+    expect(on(service)).toBe('/t/k-big.png');
+    // Opening the picture shows the file that was asked for.
+    openPicture(service);
+    expect(on(service)).toBe('/t/b-mid.png');
+    service.send('SIMILAR_CLOSE');
+    expect(on(service)).toBe('/t/k-big.png');
+  });
+
+  test('nor is one hidden by the setting, or reached by a link', async () => {
+    const service = await start();
+    service.send('CHANGE_SETTING', { data: { groupSimilar: false } });
+    goTo(service, '/t/b-mid.png');
+    service.send('CHANGE_SETTING', { data: { groupSimilar: true } });
+    expect(on(service)).toBe('/t/k-big.png');
+    goTo(service, '/t/z.png');
+    service.send('RESET_CURSOR', { currentItem: { path: '/t/y-small.png' } });
+    expect(on(service)).toBe('/t/k-big.png');
+  });
+});
+
+test('a link to the listed file shows it, not the look-alike open before', async () => {
+  const service = await start();
+  goTo(service, '/t/k-big.png');
+  service.send('SIMILAR_FILES', {
+    opened: '/t/k-big.png',
+    paths: ['/t/b-mid.png'],
+  });
+  service.send('SIMILAR_STEP', { delta: 1 });
+  service.send('RESET_CURSOR', { currentItem: { path: '/t/k-big.png' } });
+  expect(on(service)).toBe('/t/k-big.png');
+});
+
+// Merge deletes all but one of the selected files.
+test('files that grouping hides leave the selection', async () => {
+  const service = await start(null);
+  goTo(service, '/t/z.png');
+  service.send('SHOW_CONTEXT_PALETTE', {
+    position: { x: 0, y: 0 },
+    target: { type: 'file', path: '/t/a.png' },
+    idx: 0,
+  });
+  service.send('EXTEND_CONTEXT_SELECTION', {
+    mode: 'range',
+    idx: 3,
+    path: '/t/k-big.png',
+  });
+  expect(service.state.context.contextPalette.selection).toHaveLength(4);
+  service.send({ type: 'SIMILAR_SETS_LOADED', data: SETS });
+  expect(service.state.context.contextPalette.selection).toEqual([
+    '/t/a.png',
+    '/t/c.png',
+    '/t/k-big.png',
+  ]);
+});
+
+describe('moving through the bar', () => {
+  async function peeking() {
+    const service = await start();
+    goTo(service, '/t/k-big.png');
+    service.send('SIMILAR_FILES', {
+      opened: '/t/k-big.png',
+      paths: ['/t/b-mid.png', '/else/where.png'],
+    });
+    return service;
+  }
+
+  test('keeps the place in the library', async () => {
+    const service = await peeking();
+    service.send('SIMILAR_STEP', { delta: 1 });
+    expect(on(service)).toBe('/t/b-mid.png');
+    expect(selected(service)).toBe('/t/k-big.png');
+    service.send('SIMILAR_STEP', { delta: 1 });
+    expect(on(service)).toBe('/else/where.png');
+    service.send('INCREMENT_CURSOR');
+    expect(on(service)).toBe('/t/z.png');
+  });
+
+  test('clicking the selected item again goes back to it', async () => {
+    const service = await peeking();
+    service.send('SIMILAR_SHOW', { path: '/t/b-mid.png' });
+    expect(on(service)).toBe('/t/b-mid.png');
+    service.send('SET_CURSOR', { idx: 2 });
+    expect(on(service)).toBe('/t/k-big.png');
+  });
+
+  test.each([true, false])(
+    'deleting the file shown brings the opened one back (grouped: %s)',
+    async (groupSimilar) => {
+      const service = await start();
+      service.send('CHANGE_SETTING', { data: { groupSimilar } });
+      goTo(service, '/t/z.png');
+      const opened = { opened: '/t/z.png', paths: ['/t/a.png', '/else.png'] };
+      service.send('SIMILAR_FILES', opened);
+      service.send('SIMILAR_SHOW', { path: '/else.png' });
+      service.send('DELETE_FILE', { data: { path: '/else.png' } });
+      expect(mockInvoke).toHaveBeenCalledWith('delete-file', ['/else.png']);
+      expect(on(service)).toBe('/t/z.png');
+      service.send('SIMILAR_SHOW', { path: '/t/a.png' });
+      service.send('DELETE_FILE', { data: { path: '/t/a.png' } });
+      expect(on(service)).toBe('/t/z.png');
+      // An answer from before the deletion doesn't bring them back.
+      service.send('SIMILAR_FILES', opened);
+      expect(service.state.context.similarView?.paths).toEqual(['/t/z.png']);
+      service.send('CHANGE_SETTING', { data: { groupSimilar: true } });
+    }
+  );
+
+  test('an answer for a file already left behind is ignored', async () => {
+    const service = await peeking();
+    goTo(service, '/t/z.png');
+    service.send('SIMILAR_FILES', {
+      opened: '/t/k-big.png',
+      paths: ['/t/b-mid.png'],
+    });
+    service.send('SIMILAR_STEP', { delta: 1 });
+    expect(on(service)).toBe('/t/z.png');
+  });
 });

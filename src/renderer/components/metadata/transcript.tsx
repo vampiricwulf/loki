@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { transcript as transcriptApi } from '../../platform';
 
 import { GlobalStateContext } from '../../state';
-import { libraryView } from '../../library-view';
+import { currentItem } from '../../library-view';
 import { VttCue } from 'main/parse-vtt';
 import { Cue, convertVTTTimestampToSeconds } from './cue';
 import GenerateTranscript from './generate-transcript';
@@ -40,17 +40,10 @@ export default function Transcript() {
     libraryService,
     (state) => state.context.videoPlayer.actualVideoTime
   );
-  const library = useSelector(libraryService, (state) =>
-    libraryView(state.context)
+  const item = useSelector(libraryService, (state) =>
+    currentItem(state.context)
   );
-  const cursor = useSelector(
-    libraryService,
-    (state) => state.context.cursor,
-    (a, b) => a === b
-  );
-
-  const item = library[cursor];
-  const path = item?.path;
+  const path = item?.path as string;
 
   // Job checking removed - transcript jobs now handled by external job runner service
   const transcriptJobs: any[] = [];

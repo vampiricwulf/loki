@@ -9,7 +9,8 @@ import {
 import useScrollOnDrag from 'react-scroll-ondrag';
 import { useSelector } from '@xstate/react';
 import { GlobalStateContext, Item } from '../../state';
-import { libraryView } from 'renderer/library-view';
+import { libraryView, shownSimilar } from 'renderer/library-view';
+import SimilarBar from './similar-bar';
 import { Image } from '../media-viewers/image';
 import { AnimatedGif } from '../media-viewers/animated-gif';
 import VideoControls from '../controls/video-controls';
@@ -184,7 +185,11 @@ export function Detail({ offset = 0 }: { offset?: number }) {
     () => (peekPath && offset === 0 ? { path: peekPath, mtimeMs: 0 } : null),
     [peekPath, offset]
   );
-  const item = peekItem ?? libraryItem;
+  // The look-alike the side bar moved to, if any.
+  const similarItem = useSelector(libraryService, (state) =>
+    offset === 0 ? shownSimilar(state.context) : null
+  );
+  const item = peekItem ?? similarItem ?? libraryItem;
 
   // Listen for media-updated SSE events to reload the current file in real time.
   useEffect(() => {
@@ -531,6 +536,9 @@ export function Detail({ offset = 0 }: { offset?: number }) {
         <div className="controls">
           <Tags item={item} enableTagGeneration={false} />
         </div>
+      ) : null}
+      {offset === 0 && libraryItem && settings.similarBar && !settings.battleMode ? (
+        <SimilarBar opened={libraryItem.path} covered={!!peekItem} />
       ) : null}
       {peekItem ? (
         <div

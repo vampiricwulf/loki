@@ -3,7 +3,7 @@ import { useEffect, useState, useContext } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSelector } from '@xstate/react';
 import { keyCombo } from '../../key-combo';
-import { fullView, libraryView, viewSize } from '../../library-view';
+import { currentItem, fullView, viewSize } from '../../library-view';
 import { GlobalStateContext, Item } from '../../state';
 import { invoke, send } from '../../platform';
 import { createDescriptionJob } from '../metadata/create-description-job';
@@ -131,26 +131,9 @@ export default function HotKeyController() {
     (a, b) => a === b
   );
 
-  const similarSets = useSelector(
-    libraryService,
-    (state) => state.context.similarSets
-  );
-  const settledQuery = useSelector(
-    libraryService,
-    (state) => state.context.settledQuery
-  );
-
-  const view = {
-    libraryLoadId,
-    textFilter,
-    library,
-    settings,
-    similarSets,
-    settledQuery,
-  };
-  const filteredLibrary = libraryView(view);
-
-  const item = filteredLibrary[cursor];
+  const item = useSelector(libraryService, (state) =>
+    currentItem(state.context)
+  ) as Item;
 
   // Surface tagging failures (e.g. the shared DB briefly locked by the Go
   // media-server) — a swallowed rejection makes the hotkey look dead.
@@ -570,6 +553,7 @@ export default function HotKeyController() {
     copyAllSelectedFiles: {
       down: (e) => {
         e.preventDefault();
+        const view = libraryService.getSnapshot().context;
         copyPathsToClipboard(
           libraryService,
           fullView(view).map((item: Item) => item.path),
@@ -587,6 +571,14 @@ export default function HotKeyController() {
           data: { path: item.path },
         });
       },
+      up: () => {},
+    },
+    previousSimilar: {
+      down: () => libraryService.send('SIMILAR_STEP', { delta: -1 }),
+      up: () => {},
+    },
+    nextSimilar: {
+      down: () => libraryService.send('SIMILAR_STEP', { delta: 1 }),
       up: () => {},
     },
     togglePlayPause: {
@@ -704,6 +696,17 @@ export default function HotKeyController() {
     // (Input-focus is handled by the early guard at the top of this handler.)
 
     const combo = keyCombo(e);
+
+    // Up and Down scroll the list, and move through menus, unless there is a
+    // bar to move through.
+    const { pictureOpen, similarView } = libraryService.getSnapshot().context;
+    const hasBar = pictureOpen && (similarView?.paths.length ?? 0) > 1;
+    if (
+      (combo === hotKeys.previousSimilar || combo === hotKeys.nextSimilar) &&
+      (e.defaultPrevented || !hasBar || focusTarget?.tagName === 'SELECT')
+    ) {
+      return;
+    }
 
     // Check if this combination has an action and execute it immediately
     if (combo && actionByHotkey[combo]) {

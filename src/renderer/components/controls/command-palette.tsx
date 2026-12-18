@@ -25,6 +25,7 @@ import Setting from './setting';
 import DbPathWidget from './db-path';
 import GridSizePicker from './gridsize-picker';
 import CacheSetting from './cache-setting';
+import SimilarRegroup from './similar-regroup';
 import LoginWidget from './login-widget';
 import { ServerInstallWidget } from './server-install';
 import CommandPaletteSearch from './command-palette-search';
@@ -348,13 +349,15 @@ const SettingsList: React.FC<SettingsListProps> = React.memo(
         {settingKeys.map((settingKey) => {
           const setting = SETTINGS[settingKey];
           return (
-            <Setting
-              settingKey={settingKey}
-              key={settingKey}
-              reload={setting.reload}
-              resetCursor={setting.resetCursor}
-              currentItem={currentItem}
-            />
+            <React.Fragment key={settingKey}>
+              <Setting
+                settingKey={settingKey}
+                reload={setting.reload}
+                resetCursor={setting.resetCursor}
+                currentItem={currentItem}
+              />
+              {settingKey === 'similarThreshold' ? <SimilarRegroup /> : null}
+            </React.Fragment>
           );
         })}
       </>

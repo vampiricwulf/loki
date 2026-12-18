@@ -5,7 +5,7 @@ import { GlobalStateContext } from '../../state';
 import { send, mediaServerBase, isElectron, on, openInNewWindow } from '../../platform';
 import { subscribeStream } from '../../stream-bus';
 import { baseName, jobInputPaths, navigateToMedia } from '../../job-paths';
-import { libraryView } from '../../library-view';
+import { currentItem } from '../../library-view';
 import {
   MediaChange,
   mergePaths,
@@ -605,12 +605,11 @@ const ActionToast: React.FC<ActionToastProps> = ({ toast, onClear }) => {
   );
 };
 
-// The path of the item under the cursor (what the detail view shows), or
+// The path of the file on screen, or
 // null before a library is loaded.
 function currentPath(context: any): string | null {
   if (!context || !Array.isArray(context.library)) return null;
-  const view = libraryView(context);
-  return view?.[context.cursor]?.path ?? null;
+  return currentItem(context)?.path ?? null;
 }
 
 function resultToastTitle(kind: MediaChange['kind'], count: number): string {

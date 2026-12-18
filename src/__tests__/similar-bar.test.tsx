@@ -1,0 +1,148 @@
+import { act, fireEvent, render } from '@testing-library/react';
+import { indexSimilarSets } from '../renderer/similar-sets';
+
+const mockSend = jest.fn();
+const mockContext: any = {};
+jest.mock('@xstate/react', () => ({
+  useSelector: (_s: unknown, selector: any) => selector({ context: mockContext }),
+}));
+jest.mock('../renderer/state', () => ({
+  __esModule: true,
+  GlobalStateContext: jest
+    .requireActual('react')
+    .createContext({ libraryService: { send: mockSend } }),
+}));
+jest.mock('../renderer/platform', () => ({
+  __esModule: true,
+  mediaServerBase: 'http://server',
+}));
+jest.mock('../renderer/components/media-viewers/image', () => ({
+  __esModule: true,
+  Image: ({ path }: { path: string }) => <img alt={path} />,
+}));
+
+import SimilarBar from '../renderer/components/detail/similar-bar';
+
+const fetchMock = jest.fn();
+let resized: () => void;
+const answer = (paths: string[]) =>
+  Promise.resolve({
+    ok: true,
+    json: () =>
+      Promise.resolve({ items: paths.map((path) => ({ path, score: 1 })) }),
+  });
+const filesSent = () =>
+  mockSend.mock.calls
+    .filter(([type]) => type === 'SIMILAR_FILES')
+    .map(([, data]) => data.paths);
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  mockSend.mockClear();
+  fetchMock.mockReset().mockImplementation(() => answer(['c.png', 'a.png']));
+  (global as any).fetch = fetchMock;
+  (global as any).ResizeObserver = class {
+    constructor(callback: () => void) {
+      resized = callback;
+    }
+
+    observe() {} // eslint-disable-line
+    disconnect() {} // eslint-disable-line
+  };
+  Object.assign(mockContext, {
+    settings: { similarBar: 'right', similarThreshold: 98 },
+    authToken: 't',
+    similarView: null,
+    similarSets: indexSimilarSets({
+      runAt: 1,
+      threshold: 98,
+      sets: [['a.png', 'b.png']],
+    }),
+  });
+});
+afterEach(() => jest.useRealTimers());
+const wait = (ms: number) =>
+  act(async () => {
+    jest.advanceTimersByTime(ms);
+  });
+
+test('the stored set is there at once, the lookup adds to it once the user rests', async () => {
+  render(<SimilarBar opened="b.png" />);
+  expect(filesSent()).toEqual([['a.png', 'b.png']]);
+  expect(fetchMock).not.toHaveBeenCalled();
+  await wait(1000);
+  expect(fetchMock.mock.calls[0][0]).toBe(
+    'http://server/api/similar-sets/near?path=b.png&threshold=98'
+  );
+  expect(filesSent().pop()).toEqual(['c.png', 'a.png', 'b.png']);
+});
+
+test('moving on quickly asks nothing for the files passed', async () => {
+  const { rerender } = render(<SimilarBar opened="b.png" />);
+  await wait(50);
+  rerender(<SimilarBar opened="x.png" />);
+  await wait(50);
+  rerender(<SimilarBar opened="y.png" />);
+  await wait(1000);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(fetchMock.mock.calls[0][0]).toMatch(/y\.png/);
+});
+
+test('a stored set made with a looser percentage waits for the lookup', () => {
+  mockContext.settings.similarThreshold = 99;
+  render(<SimilarBar opened="b.png" />);
+  expect(filesSent()).toEqual([[]]);
+});
+
+test('videos, and a bar switched off, look nothing up', async () => {
+  const { rerender } = render(<SimilarBar opened="v.mp4" />);
+  await wait(1000);
+  mockContext.settings = { similarBar: 'off', similarThreshold: 98 };
+  rerender(<SimilarBar opened="b.png" />);
+  await wait(1000);
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(filesSent().every((p) => p.length === 0)).toBe(true);
+});
+
+test('shows the files with the current one marked; a click shows one', () => {
+  mockContext.similarView = {
+    opened: 'b.png',
+    paths: ['b.png', 'a.png'],
+    shown: { path: 'a.png' },
+  };
+  const { container } = render(<SimilarBar opened="b.png" />);
+  const thumbs = container.querySelectorAll('button');
+  expect(thumbs).toHaveLength(2);
+  expect(thumbs[1].getAttribute('aria-current')).toBe('true');
+  fireEvent.click(thumbs[0]);
+  expect(mockSend).toHaveBeenCalledWith('SIMILAR_SHOW', { path: 'b.png' });
+});
+
+test.each([
+  ['nothing similar', 'b.png', ['b.png']],
+  ['files of another picture', 'x.png', ['b.png', 'a.png']],
+])('no bar: %s', (_name, opened, paths) => {
+  mockContext.similarView = { opened: 'b.png', paths, shown: null };
+  const { container } = render(<SimilarBar opened={opened} />);
+  expect(container.querySelectorAll('button')).toHaveLength(0);
+});
+
+test('gone with the large image: what is on screen is the selected item again', () => {
+  const { unmount } = render(<SimilarBar opened="b.png" />);
+  unmount();
+  expect(mockSend).toHaveBeenLastCalledWith('SIMILAR_CLOSE');
+});
+
+test('with the list over the whole window there is no bar; it returns with the image', () => {
+  const { container } = render(<SimilarBar opened="b.png" />);
+  const area = container.firstChild as HTMLElement;
+  const width = (w: number) => {
+    Object.defineProperty(area, 'clientWidth', { value: w, configurable: true });
+    act(() => resized());
+  };
+  width(0);
+  expect(mockSend).toHaveBeenLastCalledWith('SIMILAR_CLOSE');
+  mockSend.mockClear();
+  width(800);
+  expect(filesSent()).toEqual([['a.png', 'b.png']]);
+});
