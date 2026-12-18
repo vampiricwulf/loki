@@ -2,7 +2,7 @@
 import { useEffect, useState, useContext } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSelector } from '@xstate/react';
-import filter from '../../filter';
+import { libraryView } from '../../library-view';
 import { GlobalStateContext, Item } from '../../state';
 import { invoke, send } from '../../platform';
 import { createDescriptionJob } from '../metadata/create-description-job';
@@ -128,13 +128,12 @@ export default function HotKeyController() {
     (a, b) => a === b
   );
 
-  const filteredLibrary = filter(
+  const filteredLibrary = libraryView({
     libraryLoadId,
     textFilter,
     library,
-    settings.filters,
-    settings.sortBy
-  );
+    settings,
+  });
 
   const item = filteredLibrary[cursor];
 

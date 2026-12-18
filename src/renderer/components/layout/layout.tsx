@@ -13,7 +13,7 @@ import { useSelector } from '@xstate/react';
 import { GlobalStateContext } from '../../state';
 import { appArgs, store } from '../../platform';
 import { Detail } from '../detail/detail';
-import filter from 'renderer/filter';
+import { libraryView } from 'renderer/library-view';
 import { List } from '../list/list';
 import './panels.css';
 import Taxonomy from '../taxonomy/taxonomy';
@@ -145,13 +145,7 @@ const Layout = () => {
       return {
         filters: state.context.settings.filters,
         sortBy: state.context.settings.sortBy,
-        library: filter(
-          state.context.libraryLoadId,
-          state.context.textFilter,
-          state.context.library,
-          state.context.settings.filters,
-          state.context.settings.sortBy
-        ),
+        library: libraryView(state.context),
         libraryLoadId: state.context.libraryLoadId,
       };
     },

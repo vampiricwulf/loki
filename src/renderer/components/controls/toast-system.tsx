@@ -5,7 +5,7 @@ import { GlobalStateContext } from '../../state';
 import { send, mediaServerBase, isElectron, on, openInNewWindow } from '../../platform';
 import { subscribeStream } from '../../stream-bus';
 import { baseName, jobInputPaths, navigateToMedia } from '../../job-paths';
-import filter from '../../filter';
+import { libraryView } from '../../library-view';
 import {
   MediaChange,
   mergePaths,
@@ -609,13 +609,7 @@ const ActionToast: React.FC<ActionToastProps> = ({ toast, onClear }) => {
 // null before a library is loaded.
 function currentPath(context: any): string | null {
   if (!context || !Array.isArray(context.library)) return null;
-  const view = filter(
-    context.libraryLoadId,
-    context.textFilter,
-    context.library,
-    context.settings?.filters,
-    context.settings?.sortBy
-  );
+  const view = libraryView(context);
   return view?.[context.cursor]?.path ?? null;
 }
 

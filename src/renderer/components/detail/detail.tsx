@@ -9,7 +9,7 @@ import {
 import useScrollOnDrag from 'react-scroll-ondrag';
 import { useSelector } from '@xstate/react';
 import { GlobalStateContext, Item } from '../../state';
-import filter from 'renderer/filter';
+import { libraryView } from 'renderer/library-view';
 import { Image } from '../media-viewers/image';
 import { AnimatedGif } from '../media-viewers/animated-gif';
 import VideoControls from '../controls/video-controls';
@@ -170,13 +170,7 @@ export function Detail({ offset = 0 }: { offset?: number }) {
   const libraryItem = useSelector(
     libraryService,
     (state) => {
-      const library = filter(
-        state.context.libraryLoadId,
-        state.context.textFilter,
-        state.context.library,
-        state.context.settings.filters,
-        state.context.settings.sortBy
-      );
+      const library = libraryView(state.context);
       return library
         ? getValueWithCycling(library, state.context.cursor + offset)
         : null;

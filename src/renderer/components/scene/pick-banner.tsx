@@ -1,7 +1,7 @@
 import React, { useContext, useEffect } from 'react';
 import { useSelector } from '@xstate/react';
 import { GlobalStateContext } from '../../state';
-import filter from '../../filter';
+import { currentItem } from '../../library-view';
 import { answerPick, pickable, usePickRequest } from './pick-bridge';
 import { refKind } from './refs';
 import './pick-banner.css';
@@ -14,7 +14,7 @@ import './pick-banner.css';
 
 // The item on screen: the filtered view at the cursor (as the list and the metadata panel see it).
 function pathAt(ctx: any): string | undefined {
-  return filter(ctx.libraryLoadId, ctx.textFilter, ctx.library, ctx.settings.filters, ctx.settings.sortBy)[ctx.cursor]?.path;
+  return currentItem(ctx)?.path;
 }
 
 const kindsLabel = (kinds: string[]) => (kinds.length === 1 ? `${kinds[0]}s` : `${kinds.slice(0, -1).join(', ')} or ${kinds[kinds.length - 1]}`);

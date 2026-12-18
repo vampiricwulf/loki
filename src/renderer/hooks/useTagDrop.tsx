@@ -1,7 +1,7 @@
 import { useContext, useRef, useState } from 'react';
 import { GlobalStateContext, Item } from '../state';
 import { invoke, mediaServerBase } from '../platform';
-import filter from '../filter';
+import { libraryView } from '../library-view';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSelector } from '@xstate/react';
 
@@ -89,13 +89,7 @@ export default function useTagDrop(item: Item, location: 'DETAIL' | 'LIST') {
         async function createAssignment(tag: DroppedTag) {
           let targetPaths: string[] = [item.path];
           if (applyTagToAll) {
-            const activeLibrary: Item[] = filter(
-              ctx.libraryLoadId,
-              ctx.textFilter,
-              ctx.library,
-              ctx.settings.filters,
-              ctx.settings.sortBy
-            );
+            const activeLibrary: Item[] = libraryView(ctx);
             targetPaths = activeLibrary.map((i: Item) => i.path);
           }
           if (applyTagToAll && targetPaths.length > 1) {
@@ -270,13 +264,7 @@ export default function useTagDrop(item: Item, location: 'DETAIL' | 'LIST') {
           // minting one new person per library item is never what a drop
           // means; assign the rest by ctrl+dropping the new card afterwards.
           if (applyTagToAll && !isNew) {
-            const activeLibrary: Item[] = filter(
-              ctx.libraryLoadId,
-              ctx.textFilter,
-              ctx.library,
-              ctx.settings.filters,
-              ctx.settings.sortBy
-            );
+            const activeLibrary: Item[] = libraryView(ctx);
             const targetPaths = activeLibrary.map((i: Item) => i.path);
             if (targetPaths.length > 1) {
               assignPersonToLibrary(person, targetPaths).catch((err) => {
@@ -324,13 +312,7 @@ export default function useTagDrop(item: Item, location: 'DETAIL' | 'LIST') {
         }
 
         async function updateAssignmentWeight(media: DroppedMedia) {
-          const activeLibrary: Item[] = filter(
-            ctx.libraryLoadId,
-            ctx.textFilter,
-            ctx.library,
-            ctx.settings.filters,
-            ctx.settings.sortBy
-          );
+          const activeLibrary: Item[] = libraryView(ctx);
 
           const index = activeLibrary.findIndex(
             (i: Item) => i.path === item.path

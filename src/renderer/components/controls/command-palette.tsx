@@ -16,7 +16,7 @@ import useOnClickOutside from '../../hooks/useOnClickOutside';
 import { useAfterPaint } from '../../hooks/useAfterPaint';
 import { absorbNextClick } from '../../absorb-next-click';
 import { markPalette } from '../../palette-trace';
-import filter from '../../filter';
+import { libraryView } from '../../library-view';
 
 // Child Components
 import ProgressBar from './progress-bar';
@@ -736,14 +736,13 @@ const CommandPalette: React.FC<CommandPaletteProps> = () => {
   // Derived State
   const library = useMemo(
     () =>
-      filter(
+      libraryView({
         libraryLoadId,
         textFilter,
-        rawLibrary,
-        settings.filters,
-        settings.sortBy
-      ),
-    [libraryLoadId, textFilter, rawLibrary, settings.filters, settings.sortBy]
+        library: rawLibrary,
+        settings,
+      }),
+    [libraryLoadId, textFilter, rawLibrary, settings]
   );
   const currentItem = useMemo(() => library[cursor], [library, cursor]);
   // const fileType = useMemo(() => currentItem?.path ? getFileType(currentItem.path) : '', [currentItem]); // Uncomment if needed

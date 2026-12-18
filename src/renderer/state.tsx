@@ -48,7 +48,8 @@ import {
 } from './library-cursor';
 import { extendSelection } from './context-selection';
 import { movedPath, moveRange } from './media-path';
-import filter, { passesTypeFilter } from './filter';
+import { passesTypeFilter } from './filter';
+import { libraryView } from './library-view';
 import { appendUnique } from './scan-index';
 import {
   initSessionStore,
@@ -308,13 +309,12 @@ function finishFsScan(
     // shuffle/battle the order depends on it, so a throwaway id here would
     // land the cursor on the wrong item. It also warms filter's memo for the
     // next render.
-    const sorted = filter(
-      newLibraryLoadId,
-      context.textFilter,
-      lib,
-      context.settings.filters,
-      restoredSortBy
-    );
+    const sorted = libraryView({
+      ...context,
+      libraryLoadId: newLibraryLoadId,
+      library: lib,
+      settings: { ...context.settings, sortBy: restoredSortBy },
+    });
     const preferredPaths = [
       context.pinnedPath || undefined,
       context.library[context.cursor]?.path || undefined,
@@ -407,13 +407,7 @@ const setLibrary = assign<LibraryState, AnyEventObject>({
     // in the result set; otherwise the loader's cursor stands.
     let cursor: number = event.data.cursor;
     if (context.pinnedPath) {
-      const view = filter(
-        loadId,
-        context.textFilter,
-        library,
-        context.settings.filters,
-        context.settings.sortBy
-      );
+      const view = libraryView({ ...context, libraryLoadId: loadId, library });
       const idx = findPathIndex(view ?? [], context.pinnedPath, path.normalize);
       if (idx >= 0) cursor = idx;
     }
@@ -1596,13 +1590,7 @@ export const libraryMachine = createMachine(
                 if (!cp.display) return cp;
                 // The same memoized filter call the list renders from, so
                 // range indices match exactly what the user sees.
-                const items = filter(
-                  context.libraryLoadId,
-                  context.textFilter,
-                  context.library,
-                  context.settings.filters,
-                  context.settings.sortBy
-                );
+                const items = libraryView(context);
                 return {
                   ...cp,
                   selection: extendSelection(
@@ -1771,13 +1759,7 @@ export const libraryMachine = createMachine(
               assign<LibraryState, AnyEventObject>({
                 cursor: (context, event) => {
                   const cursor = findPathIndex(
-                    filter(
-                      context.libraryLoadId,
-                      context.textFilter,
-                      context.library,
-                      context.settings.filters,
-                      context.settings.sortBy
-                    ),
+                    libraryView(context),
                     event.currentItem?.path,
                     path.normalize
                   );
@@ -1820,13 +1802,11 @@ export const libraryMachine = createMachine(
                 );
                 const added = library !== context.library;
                 const loadId = added ? newLoadId() : context.libraryLoadId;
-                const view = filter(
-                  loadId,
-                  context.textFilter,
+                const view = libraryView({
+                  ...context,
+                  libraryLoadId: loadId,
                   library,
-                  context.settings.filters,
-                  context.settings.sortBy
-                );
+                });
                 const idx = findPathIndex(view, paths[0], path.normalize);
                 if (idx < 0 && !added) return {};
                 const cursor = idx > -1 ? idx : context.cursor;
@@ -1853,13 +1833,7 @@ export const libraryMachine = createMachine(
           },
           INCREMENT_CURSOR: {
             actions: assign<LibraryState, AnyEventObject>((context, event) => {
-              const view = filter(
-                context.libraryLoadId,
-                context.textFilter,
-                context.library,
-                context.settings.filters,
-                context.settings.sortBy
-              );
+              const view = libraryView(context);
               const lastIndex = Math.max(0, view.length - 1);
               const nextCursor =
                 context.cursor < lastIndex ? context.cursor + 1 : 0;
@@ -1884,13 +1858,7 @@ export const libraryMachine = createMachine(
           },
           DECREMENT_CURSOR: {
             actions: assign<LibraryState, AnyEventObject>((context, event) => {
-              const view = filter(
-                context.libraryLoadId,
-                context.textFilter,
-                context.library,
-                context.settings.filters,
-                context.settings.sortBy
-              );
+              const view = libraryView(context);
               const lastIndex = Math.max(0, view.length - 1);
               const nextCursor =
                 context.cursor > 0 ? context.cursor - 1 : lastIndex;
@@ -2260,25 +2228,17 @@ export const libraryMachine = createMachine(
                         streaming: true,
                       };
                     }
-                    const currentView = filter(
-                      context.libraryLoadId,
-                      context.textFilter,
-                      context.library,
-                      context.settings.filters,
-                      context.settings.sortBy
-                    );
+                    const currentView = libraryView(context);
                     const previousSelectedPath =
                       context.pinnedPath || currentView[context.cursor]?.path;
                     if (previousSelectedPath) {
                       // Same id the view will render under — see the onDone
                       // handler above.
-                      const sorted = filter(
-                        nextLibraryLoadId,
-                        context.textFilter,
-                        updatedLibrary,
-                        context.settings.filters,
-                        context.settings.sortBy
-                      );
+                      const sorted = libraryView({
+                        ...context,
+                        libraryLoadId: nextLibraryLoadId,
+                        library: updatedLibrary,
+                      });
                       const newIndex = findPathIndex(
                         sorted,
                         previousSelectedPath,
@@ -2307,13 +2267,7 @@ export const libraryMachine = createMachine(
                       : context.userMovedCursorDuringStreaming,
                   pinnedPath: (context, event) =>
                     context.streaming
-                      ? filter(
-                          context.libraryLoadId,
-                          context.textFilter,
-                          context.library,
-                          context.settings.filters,
-                          context.settings.sortBy
-                        )[event.idx]?.path || context.pinnedPath
+                      ? libraryView(context)[event.idx]?.path || context.pinnedPath
                       : context.pinnedPath,
                 }),
               },

@@ -3,7 +3,7 @@ import { store } from '../../platform';
 import { useSelector } from '@xstate/react';
 import { getFileType, FileTypes } from '../../../file-types';
 import { GlobalStateContext } from '../../state';
-import filter from '../../filter';
+import { currentItem } from '../../library-view';
 import eyeOpen from '../../../../assets/eye-open.svg';
 import eyeClosed from '../../../../assets/eye-closed.svg';
 import FileMetadata from './file-metadata';
@@ -105,13 +105,7 @@ export default function Metadata() {
   const item = useSelector(
     libraryService,
     (state) =>
-      filter(
-        state.context.libraryLoadId,
-        state.context.textFilter,
-        state.context.library,
-        state.context.settings.filters,
-        state.context.settings.sortBy
-      )[state.context.cursor],
+      currentItem(state.context),
     (a, b) => a?.path === b?.path
   );
 

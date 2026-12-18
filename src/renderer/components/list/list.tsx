@@ -21,7 +21,7 @@ import {
   cursorScrollTarget,
 } from './scroll-compression';
 import { useDragDropManager } from 'react-dnd';
-import filter from '../../filter';
+import { libraryView } from '../../library-view';
 import { ListItem } from './list-item';
 import { PERFORMANCE_CONSTANTS } from '../../constants/performance';
 import './list-item.css';
@@ -138,13 +138,12 @@ export function List() {
   );
 
   const items = useMemo(() => {
-    return filter(
-      base.libraryLoadId,
-      base.textFilter,
-      base.library,
-      base.filters,
-      base.sortBy
-    );
+    return libraryView({
+      libraryLoadId: base.libraryLoadId,
+      textFilter: base.textFilter,
+      library: base.library,
+      settings: { filters: base.filters, sortBy: base.sortBy },
+    });
   }, [
     base.libraryLoadId,
     base.textFilter,
@@ -259,7 +258,7 @@ export function List() {
 }
 
 type VirtualGridProps = {
-  items: ReturnType<typeof filter>;
+  items: ReturnType<typeof libraryView>;
   columns: number;
   height: number;
   overscan: number;
@@ -509,7 +508,7 @@ function VirtualGrid({
 }
 
 type MasonryGridProps = {
-  items: ReturnType<typeof filter>;
+  items: ReturnType<typeof libraryView>;
   columns: number;
   initialScrollOffset: number;
   cursor: number | null;

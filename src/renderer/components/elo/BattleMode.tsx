@@ -1,7 +1,7 @@
 import React, { useContext, useMemo } from 'react';
 import { useSelector } from '@xstate/react';
 import { useMutation, useIsMutating } from '@tanstack/react-query';
-import filter from 'renderer/filter';
+import { libraryView } from 'renderer/library-view';
 import { GlobalStateContext, Item } from '../../state';
 import { invoke } from '../../platform';
 import {
@@ -85,26 +85,14 @@ export default function BattleMode({ item, offset }: Props) {
   const otherItem = useSelector(
     libraryService,
     (state) =>
-      filter(
-        state.context.libraryLoadId,
-        state.context.textFilter,
-        state.context.library,
-        state.context.settings.filters,
-        state.context.settings.sortBy
-      )[state.context.cursor + otherItemIndex],
+      libraryView(state.context)[state.context.cursor + otherItemIndex],
     (a, b) => a?.path === b?.path && a?.timeStamp === b?.timeStamp
   );
 
   // filter() memoizes, so the ref only changes on reorder (votes, setting
   // changes) — the O(n) confidence scan reruns only then, not per event.
   const view = useSelector(libraryService, (state) =>
-    filter(
-      state.context.libraryLoadId,
-      state.context.textFilter,
-      state.context.library,
-      state.context.settings.filters,
-      state.context.settings.sortBy
-    )
+    libraryView(state.context)
   );
   const confidence = useMemo(() => sortConfidence(view), [view]);
 

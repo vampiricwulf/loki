@@ -26,7 +26,7 @@ import { displayTagLabel } from '../../tag-display';
 import type { Predicate } from '../../query/types';
 import useOnClickOutside from '../../hooks/useOnClickOutside';
 import { absorbNextClick } from '../../absorb-next-click';
-import filter from '../../filter';
+import { currentItem, libraryView } from '../../library-view';
 import { ScenePickPaletteSection } from '../scene/pick-banner';
 import LoginWidget from './login-widget';
 import SelectionTags from './selection-tags';
@@ -733,7 +733,12 @@ export default function ContextPalette() {
     initialFile,
     settings: { recursive },
   };
-  const items = filter(libraryLoadId, textFilter, library, filters, sortBy);
+  const items = libraryView({
+    libraryLoadId,
+    textFilter,
+    library,
+    settings: { filters, sortBy },
+  });
   // The scope toggle only exists for file targets — tag/category/library
   // contexts are already queries covering more than one item. Scope only
   // changes what a JOB runs on, so it's hidden when no job can be launched
@@ -1160,13 +1165,7 @@ export default function ContextPalette() {
     if (transformPaths.length !== 1 || mediaKind(transformPaths[0]) !== 'video')
       return undefined;
     const ctx = libraryService.getSnapshot().context;
-    const current = filter(
-      ctx.libraryLoadId,
-      ctx.textFilter,
-      ctx.library,
-      ctx.settings.filters,
-      ctx.settings.sortBy
-    )[ctx.cursor];
+    const current = currentItem(ctx);
     const key = (p?: string) => (p || '').replace(/\\/g, '/').toLowerCase();
     const t = ctx.videoPlayer.actualVideoTime;
     if (

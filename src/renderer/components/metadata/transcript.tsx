@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { transcript as transcriptApi } from '../../platform';
 
 import { GlobalStateContext } from '../../state';
-import filter from '../../filter';
+import { libraryView } from '../../library-view';
 import { VttCue } from 'main/parse-vtt';
 import { Cue, convertVTTTimestampToSeconds } from './cue';
 import GenerateTranscript from './generate-transcript';
@@ -41,13 +41,7 @@ export default function Transcript() {
     (state) => state.context.videoPlayer.actualVideoTime
   );
   const library = useSelector(libraryService, (state) =>
-    filter(
-      state.context.libraryLoadId,
-      state.context.textFilter,
-      state.context.library,
-      state.context.settings.filters,
-      state.context.settings.sortBy
-    )
+    libraryView(state.context)
   );
   const cursor = useSelector(
     libraryService,

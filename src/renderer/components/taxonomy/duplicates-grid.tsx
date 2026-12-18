@@ -22,7 +22,7 @@ import {
   mediaServerConfigured,
 } from '../../platform';
 import { subscribeStream } from '../../stream-bus';
-import filter from '../../filter';
+import { libraryView } from '../../library-view';
 import { getFileType, FileTypes } from '../../../file-types';
 import { Image } from '../media-viewers/image';
 import { Video } from '../media-viewers/video';
@@ -578,13 +578,7 @@ export default function DuplicatesGrid({
   // The item under the library cursor (same ordered view the list and the
   // detail panel use), so the active group can highlight what is on screen.
   const cursorPath = useSelector(libraryService, (s) => {
-    const view = filter(
-      s.context.libraryLoadId,
-      s.context.textFilter,
-      s.context.library,
-      s.context.settings.filters,
-      s.context.settings.sortBy
-    );
+    const view = libraryView(s.context);
     return (view?.[s.context.cursor]?.path as string | undefined) ?? null;
   });
   const queryClient = useQueryClient();
@@ -792,13 +786,7 @@ export default function DuplicatesGrid({
     // Already looking at this cluster: just move the cursor (no re-query).
     if (pinPath && activeGroupId === g.id) {
       const s = libraryService.getSnapshot();
-      const view = filter(
-        s.context.libraryLoadId,
-        s.context.textFilter,
-        s.context.library,
-        s.context.settings.filters,
-        s.context.settings.sortBy
-      );
+      const view = libraryView(s.context);
       const idx = (view ?? []).findIndex((it: { path: string }) =>
         samePath(it.path, pinPath)
       );
