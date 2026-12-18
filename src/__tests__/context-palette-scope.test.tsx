@@ -135,6 +135,7 @@ jest.mock('../renderer/onboarding/requirements', () => ({
   fmtSize: (n: number) => String(n),
 }));
 
+import { indexSimilarSets } from '../renderer/similar-sets';
 import ContextPalette from '../renderer/components/controls/context-palette';
 
 let client: QueryClient;
@@ -263,6 +264,29 @@ describe('context palette scope toggle', () => {
     // The multi-item actions widen with the scope: Merge now targets the
     // whole filtered view (3 items), not the 2-file selection it set aside.
     expect(screen.getByText('Merge 3 items into first')).toBeTruthy();
+  });
+
+  it('says how many files are behind the grouped items, and merges none of the hidden ones', async () => {
+    mockContext.settings.groupSimilar = true;
+    mockContext.settledQuery = mockContext.query;
+    mockContext.similarSets = indexSimilarSets({
+      runAt: 1,
+      threshold: 98,
+      sets: [['C:/media/b.jpg', FILE]],
+    });
+    renderPalette();
+    await act(async () => {
+      fireEvent.click(screen.getByText('Entire library'));
+    });
+    expect(screen.getByText('2 items (3 files)')).toBeTruthy();
+    expect(screen.getByText('Merge 2 items into first')).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(screen.getByText('Dedupe duplicates'));
+    });
+    expect(
+      screen.getByText('Confirm — deletes duplicates in 2 items (3 files)')
+    ).toBeTruthy();
+    mockContext.similarSets = null;
   });
 
   it('falls back to a path query for a filesystem directory view', async () => {

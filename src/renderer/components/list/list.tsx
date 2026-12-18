@@ -120,6 +120,9 @@ export function List() {
         textFilter: state.context.textFilter,
         filters: state.context.settings.filters,
         sortBy: state.context.settings.sortBy,
+        groupSimilar: state.context.settings.groupSimilar,
+        similarSets: state.context.similarSets,
+        settledQuery: state.context.settledQuery,
         gridSize: state.context.settings.gridSize as [number, number],
         layoutMode: state.context.settings.layoutMode || 'grid',
         preserveScrollFromLoadId: state.context.preserveScrollFromLoadId,
@@ -131,6 +134,9 @@ export function List() {
       a.textFilter === b.textFilter &&
       a.filters === b.filters &&
       a.sortBy === b.sortBy &&
+      a.groupSimilar === b.groupSimilar &&
+      a.similarSets === b.similarSets &&
+      a.settledQuery === b.settledQuery &&
       a.gridSize[0] === b.gridSize[0] &&
       a.gridSize[1] === b.gridSize[1] &&
       a.layoutMode === b.layoutMode &&
@@ -142,7 +148,13 @@ export function List() {
       libraryLoadId: base.libraryLoadId,
       textFilter: base.textFilter,
       library: base.library,
-      settings: { filters: base.filters, sortBy: base.sortBy },
+      settings: {
+        filters: base.filters,
+        sortBy: base.sortBy,
+        groupSimilar: base.groupSimilar,
+      },
+      similarSets: base.similarSets,
+      settledQuery: base.settledQuery,
     });
   }, [
     base.libraryLoadId,
@@ -150,6 +162,9 @@ export function List() {
     base.library,
     base.filters,
     base.sortBy,
+    base.groupSimilar,
+    base.similarSets,
+    base.settledQuery,
   ]);
 
   // Read initial scroll position synchronously on mount (not in useEffect which runs after render)

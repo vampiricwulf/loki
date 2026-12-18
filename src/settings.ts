@@ -64,7 +64,8 @@ export type SettingKey =
   | 'showDescriptionOverlay'
   | 'descriptionOverlaySize'
   | 'descriptionOverlayPadding'
-  | 'showNewJobOutput';
+  | 'showNewJobOutput'
+  | 'groupSimilar';
 
 export type LayoutModeOption = 'grid' | 'masonry';
 
@@ -106,6 +107,7 @@ export type Settings = {
   descriptionOverlaySize: number;
   descriptionOverlayPadding: number;
   showNewJobOutput: boolean;
+  groupSimilar: boolean;
 };
 
 export const SCALE_MODES = {
@@ -625,6 +627,24 @@ export const SHOW_NEW_JOB_OUTPUT = {
   },
 };
 
+// One library item per set of near-identical images, with their number on it.
+// The sets come from the media server's "Group Similar Files" job.
+export const GROUP_SIMILAR = {
+  title: 'Group Similar Files',
+  reload: false,
+  display: 'general',
+  options: {
+    yes: {
+      label: 'Yes',
+      value: true,
+    },
+    no: {
+      label: 'No',
+      value: false,
+    },
+  },
+};
+
 // Shows the media description as a closed-caption-style overlay across the
 // bottom of the detail view.
 export const SHOW_DESCRIPTION_OVERLAY = {
@@ -780,4 +800,5 @@ export const SETTINGS: SettingsObject = {
   descriptionOverlaySize: DESCRIPTION_OVERLAY_SIZE,
   descriptionOverlayPadding: DESCRIPTION_OVERLAY_PADDING,
   showNewJobOutput: SHOW_NEW_JOB_OUTPUT,
+  groupSimilar: GROUP_SIMILAR,
 };

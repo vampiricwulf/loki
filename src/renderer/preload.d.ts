@@ -31,6 +31,8 @@ interface SessionLibraryData {
 interface SessionCursorData {
   cursor: number;
   scrollPosition?: number;
+  // The file at the cursor: the index alone goes stale when the list changes.
+  path?: string;
 }
 
 interface SessionQueryData {

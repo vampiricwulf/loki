@@ -26,7 +26,12 @@ import { displayTagLabel } from '../../tag-display';
 import type { Predicate } from '../../query/types';
 import useOnClickOutside from '../../hooks/useOnClickOutside';
 import { absorbNextClick } from '../../absorb-next-click';
-import { currentItem, libraryView } from '../../library-view';
+import {
+  currentItem,
+  fullView,
+  libraryView,
+  viewSize,
+} from '../../library-view';
 import { ScenePickPaletteSection } from '../scene/pick-banner';
 import LoginWidget from './login-widget';
 import SelectionTags from './selection-tags';
@@ -495,6 +500,18 @@ export default function ContextPalette() {
     libraryService,
     (state) => state.context.settings.sortBy
   );
+  const groupSimilar = useSelector(
+    libraryService,
+    (state) => state.context.settings.groupSimilar
+  );
+  const similarSets = useSelector(
+    libraryService,
+    (state) => state.context.similarSets
+  );
+  const settledQuery = useSelector(
+    libraryService,
+    (state) => state.context.settledQuery
+  );
   const authToken = useSelector(
     libraryService,
     (state) => state.context.authToken
@@ -733,12 +750,19 @@ export default function ContextPalette() {
     initialFile,
     settings: { recursive },
   };
-  const items = libraryView({
+  const view = {
     libraryLoadId,
     textFilter,
     library,
-    settings: { filters, sortBy },
-  });
+    settings: { filters, sortBy, groupSimilar },
+    similarSets,
+    settledQuery,
+  };
+  // Jobs and tags reach every file of the list; Merge, which deletes, only
+  // the ones that can be seen.
+  const files = fullView(view);
+  const viewSizeText = viewSize(view);
+  const hidesFiles = files.length > libraryView(view).length;
   // The scope toggle only exists for file targets — tag/category/library
   // contexts are already queries covering more than one item. Scope only
   // changes what a JOB runs on, so it's hidden when no job can be launched
@@ -758,22 +782,18 @@ export default function ContextPalette() {
   const hasSelection = !libraryScope && selection.length > 0;
   const multiSelection = !libraryScope && selection.length > 1;
   const libraryLabel = buildLabel({ type: 'library' }, libraryCtx);
-  const itemCount = hasSelection
-    ? selection.length
-    : effectiveTarget.type === 'file'
-    ? 1
-    : items.length;
   const contextLabel = multiSelection
     ? `${selection.length} files selected`
     : buildLabel(effectiveTarget, libraryCtx);
   // The paths the multi-item "Selection" actions (Merge, selection tags)
-  // operate on: the discrete multi-selection normally; with scope widened to
+  // operate on (Merge without the hidden look-alikes): the discrete multi-selection normally; with scope widened to
   // the library, the whole filtered view — the query-selected media the
   // toggle names. Those actions take explicit path lists, so the client-side
   // view IS the query result here.
   const selectionScopePaths = libraryScope
-    ? items.map((i) => i.path)
+    ? libraryView(view).map((i) => i.path)
     : selection;
+  const tagScopePaths = libraryScope ? files.map((i) => i.path) : selection;
   const multiItemActions =
     (multiSelection || libraryScope) && selectionScopePaths.length > 1;
   const queryString = buildQuery(effectiveTarget, libraryCtx);
@@ -784,7 +804,7 @@ export default function ContextPalette() {
   // files it lists, like a selection. Null when the job carries a query.
   const listedPaths =
     effectiveTarget.type === 'library' && hasSimilarity(predicates)
-      ? items.map((i) => i.path)
+      ? files.map((i) => i.path)
       : null;
   const jobPaths = hasSelection ? selection : listedPaths;
   const encodeQuery64 = (q: string) =>
@@ -1152,7 +1172,7 @@ export default function ContextPalette() {
   // category / view target) it trains on the query's images: the server resolves the query, so every match counts,
   // not just the right-clicked file. The view's images give the count when the view is the query.
   const loraByQuery = effectiveTarget.type !== 'file' && !hasSelection && !!queryString;
-  const loraImages = loraByQuery ? items.map((i) => i.path).filter(isTrainImage) : transformPaths.filter(isTrainImage);
+  const loraImages = loraByQuery ? files.map((i) => i.path).filter(isTrainImage) : transformPaths.filter(isTrainImage);
   const loraCount = loraByQuery && effectiveTarget.type !== 'library' ? null : loraImages.length;
   const canTrainLora = !!serverAvailable && !!authToken && (loraByQuery || loraImages.length > 0);
   // Continuing an earlier training run needs no images: offered whenever jobs can be launched.
@@ -1486,10 +1506,10 @@ export default function ContextPalette() {
         <div className="context-header-right">
           {multiSelection ? (
             <span className="context-count" title={selection.join('\n')}>
-              {itemCount} files
+              {selection.length} files
             </span>
           ) : effectiveTarget.type === 'library' ? (
-            <span className="context-count">{itemCount} items</span>
+            <span className="context-count">{viewSizeText}</span>
           ) : effectiveTarget.type === 'file' ? (
             <span className="context-count">1 file</span>
           ) : null}
@@ -1686,7 +1706,7 @@ export default function ContextPalette() {
               aria-checked={libraryScope}
               className={`mode-opt${libraryScope ? ' active' : ''}`}
               onClick={() => setScope('library')}
-              title={`Run on everything in the current view as a query — ${libraryLabel} (${items.length} items)`}
+              title={`Run on everything in the current view as a query — ${libraryLabel} (${viewSizeText})`}
             >
               Entire library
             </button>
@@ -1729,9 +1749,9 @@ export default function ContextPalette() {
             other {selectionScopePaths.length - 1} file
             {selectionScopePaths.length - 1 === 1 ? '' : 's'} will be deleted
           </span>
-          {selectionScopePaths.length <= SELECTION_TAGS_MAX ? (
+          {tagScopePaths.length <= SELECTION_TAGS_MAX ? (
             <SelectionTags
-              selection={selectionScopePaths}
+              selection={tagScopePaths}
               active={display && multiItemActions}
               applyTagPreview={applyTagPreview}
               authToken={authToken}
@@ -1760,7 +1780,9 @@ export default function ContextPalette() {
             }
           >
             {dedupeArmed
-              ? 'Confirm — deletes duplicate files'
+              ? hidesFiles && effectiveTarget.type === 'library'
+                ? `Confirm — deletes duplicates in ${viewSizeText}`
+                : 'Confirm — deletes duplicate files'
               : multiSelection
               ? `Dedupe ${selection.length} selected files`
               : 'Dedupe duplicates'}

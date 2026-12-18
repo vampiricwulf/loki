@@ -90,6 +90,7 @@
   min-width: 0;
 }
 
+.ListItem .similar-badge,
 .ListItem .score-badge {
   position: absolute;
   top: 6px;

@@ -1,7 +1,7 @@
 import { useContext, useRef, useState } from 'react';
 import { GlobalStateContext, Item } from '../state';
 import { invoke, mediaServerBase } from '../platform';
-import { libraryView } from '../library-view';
+import { fullView, libraryView, viewSize } from '../library-view';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSelector } from '@xstate/react';
 
@@ -89,7 +89,7 @@ export default function useTagDrop(item: Item, location: 'DETAIL' | 'LIST') {
         async function createAssignment(tag: DroppedTag) {
           let targetPaths: string[] = [item.path];
           if (applyTagToAll) {
-            const activeLibrary: Item[] = libraryView(ctx);
+            const activeLibrary: Item[] = fullView(ctx);
             targetPaths = activeLibrary.map((i: Item) => i.path);
           }
           if (applyTagToAll && targetPaths.length > 1) {
@@ -97,7 +97,7 @@ export default function useTagDrop(item: Item, location: 'DETAIL' | 'LIST') {
               type: 'ADD_TOAST',
               data: {
                 type: 'info',
-                title: `Applying "${tag.label}" to ${targetPaths.length} items`,
+                title: `Applying "${tag.label}" to ${viewSize(ctx)}`,
                 message: 'Bulk tagging in progress…',
                 durationMs: 3000,
               },
@@ -232,7 +232,7 @@ export default function useTagDrop(item: Item, location: 'DETAIL' | 'LIST') {
             type: 'ADD_TOAST',
             data: {
               type: 'info',
-              title: `Assigning ${person.name} across ${paths.length} items`,
+              title: `Assigning ${person.name} across ${viewSize(ctx)}`,
               message:
                 'Running as a background job — items without face data are scanned on the way.',
               durationMs: 3500,
@@ -264,7 +264,7 @@ export default function useTagDrop(item: Item, location: 'DETAIL' | 'LIST') {
           // minting one new person per library item is never what a drop
           // means; assign the rest by ctrl+dropping the new card afterwards.
           if (applyTagToAll && !isNew) {
-            const activeLibrary: Item[] = libraryView(ctx);
+            const activeLibrary: Item[] = fullView(ctx);
             const targetPaths = activeLibrary.map((i: Item) => i.path);
             if (targetPaths.length > 1) {
               assignPersonToLibrary(person, targetPaths).catch((err) => {

@@ -1,0 +1,57 @@
+import { useContext, useEffect } from 'react';
+import { useSelector } from '@xstate/react';
+import { GlobalStateContext } from '../../state';
+import { invoke } from '../../platform';
+import { subscribeStream } from '../../stream-bus';
+import type { RawSimilarSets } from '../../similar-sets';
+
+/**
+ * Loads the sets of look-alikes once the database is open, and again when the
+ * job that builds them has finished. Not awaited by anything: the library
+ * shows first and groups when they are there.
+ */
+export default function SimilarSetsLoader() {
+  const { libraryService } = useContext(GlobalStateContext);
+  // Minted each time a database has been opened.
+  const opened = useSelector(
+    libraryService,
+    (state) => state.context.initSessionId
+  );
+
+  useEffect(() => {
+    if (!opened) return undefined;
+    let newest = 0;
+    const load = async () => {
+      newest += 1;
+      const mine = newest;
+      try {
+        const answer = (await invoke('load-similar-sets', [])) as
+          | (Omit<RawSimilarSets, 'sets'> & { sets: string | string[][] })
+          | undefined;
+        // An older load, or one for a database closed since.
+        if (!answer || mine !== newest) return;
+        const sets =
+          typeof answer.sets === 'string'
+            ? JSON.parse(answer.sets)
+            : answer.sets;
+        libraryService.send({
+          type: 'SIMILAR_SETS_LOADED',
+          data: { ...answer, sets },
+        });
+      } catch (err) {
+        // Without sets every file is listed on its own.
+        console.warn('Could not load the similar file groups:', err);
+      }
+    };
+    load();
+    const unsubscribe = subscribeStream((type) => {
+      if (type === 'similar-sets-updated') load();
+    });
+    return () => {
+      newest = -1;
+      unsubscribe();
+    };
+  }, [opened, libraryService]);
+
+  return null;
+}

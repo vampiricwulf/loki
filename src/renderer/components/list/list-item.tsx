@@ -16,6 +16,7 @@ import { getFileType, FileTypes } from '../../../file-types';
 import useMediaDimensions from 'renderer/hooks/useMediaDimensions';
 import { ScaleModeOption } from 'settings';
 import useTagDrop from 'renderer/hooks/useTagDrop';
+import { similarCount } from '../../library-view';
 import './list-item.css';
 import Tags from '../metadata/tags';
 import FilePathInfo from '../metadata/file-path-info';
@@ -145,6 +146,9 @@ function ListItemComponent({ item, idx, height, onDimensionsLoaded }: Props) {
   );
   const canDrag =
     state.matches({ library: 'loadedFromDB' }) && sortBy === 'weight';
+  const similar = useSelector(libraryService, (state) =>
+    similarCount(state.context, item)
+  );
   const showTags = useSelector(
     libraryService,
     (state) => state.context.settings.showTags
@@ -380,6 +384,11 @@ function ListItemComponent({ item, idx, height, onDimensionsLoaded }: Props) {
       ) : null}
       {showFileInfo === 'all' || showFileInfo === 'list' ? (
         <FilePathInfo path={item.path} onNavigate={handleFilePathClick} />
+      ) : null}
+      {similar > 1 ? (
+        <div className="similar-badge" title={`${similar} similar files`}>
+          {similar}
+        </div>
       ) : null}
       {sortBy === 'similarity' && Number.isFinite(item.score) ? (
         <div className="score-badge">{Math.round((item.score as number) * 100)}%</div>

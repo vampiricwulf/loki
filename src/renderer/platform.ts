@@ -382,6 +382,11 @@ function channelToEndpoint(channel: string): EndpointMapping | null {
       argsToBody: (args) => ({ label: args[0], shape: args[1] }),
     },
     // Tag groups: a visual level between a category and its tags.
+    'load-similar-sets': {
+      url: '/api/similar-sets',
+      method: 'GET',
+      argsToBody: () => null,
+    },
     'load-tag-groups': {
       url: '/api/taxonomy/groups',
       method: 'GET',

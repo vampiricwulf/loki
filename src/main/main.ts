@@ -616,6 +616,7 @@ ipcMain.handle('load-db', async (event, args) => {
   ipcMain.removeHandler('update-category-tag-view-mode');
   ipcMain.removeHandler('update-category-tag-grouping');
   ipcMain.removeHandler('update-category-thumbnail-shape');
+  ipcMain.removeHandler('load-similar-sets');
   ipcMain.removeHandler('load-tag-groups');
   ipcMain.removeHandler('create-tag-group');
   ipcMain.removeHandler('rename-tag-group');
@@ -630,13 +631,19 @@ ipcMain.handle('load-db', async (event, args) => {
   ipcMain.removeHandler('load-media-by-query');
 
   // Dynamically import heavy modules in parallel and register handlers
-  const [mediaModule, taxonomyModule, metadataModule, loadFilesModule] =
-    await Promise.all([
-      import('./media'),
-      import('./taxonomy'),
-      import('./metadata'),
-      import('./load-files'),
-    ]);
+  const [
+    mediaModule,
+    taxonomyModule,
+    metadataModule,
+    loadFilesModule,
+    similarSetsModule,
+  ] = await Promise.all([
+    import('./media'),
+    import('./taxonomy'),
+    import('./metadata'),
+    import('./load-files'),
+    import('./similar-sets'),
+  ]);
   markLaunch('handler-modules-loaded');
 
   // Register Media Events
@@ -738,6 +745,7 @@ ipcMain.handle('load-db', async (event, args) => {
     'update-category-thumbnail-shape',
     taxonomyModule.updateCategoryThumbnailShape(db)
   );
+  ipcMain.handle('load-similar-sets', similarSetsModule.loadSimilarSets(db));
   ipcMain.handle('load-tag-groups', taxonomyModule.loadTagGroups(db));
   ipcMain.handle('create-tag-group', taxonomyModule.createTagGroup(db));
   ipcMain.handle('rename-tag-group', taxonomyModule.renameTagGroup(db));

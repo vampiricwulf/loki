@@ -65,6 +65,9 @@ async function addServerTables(db: Database): Promise<void> {
   );
   await db.run(`CREATE TABLE face_scan (media_path TEXT, model TEXT)`);
   await db.run(
+    `CREATE TABLE similar_member (media_path TEXT PRIMARY KEY, set_id INTEGER)`
+  );
+  await db.run(
     `CREATE TABLE person (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, cover_face_id INTEGER)`
   );
   await db.run(`CREATE TABLE face_veto (face_id INTEGER, person_id INTEGER)`);
@@ -148,6 +151,18 @@ describe('forgetMedia', () => {
     expect(await count(db, 'face WHERE media_path = ?', [KEPT])).toBe(1);
     expect(await count(db, 'media_embedding WHERE media_path = ?', [KEPT])).toBe(1);
     await db.close();
+  });
+
+  it('takes the file out of its set of similar images', async () => {
+    const db = await makeViewerDb();
+    await addServerTables(db);
+    for (const p of [GONE, KEPT]) {
+      await db.run('INSERT INTO similar_member VALUES (?, 1)', [p]);
+    }
+    await forgetMedia(db)({} as never, [GONE]);
+    expect(await db.all('SELECT media_path FROM similar_member', [])).toEqual([
+      { media_path: KEPT },
+    ]);
   });
 
   it('skips server-only tables a viewer library does not have', async () => {

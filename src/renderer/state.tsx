@@ -42,14 +42,19 @@ import { getFileType, FileTypes } from '../file-types';
 import { markStartup } from './startup-marks';
 import {
   cursorAfterRemoval,
-  findPathIndex,
   libraryWithPaths,
   libraryWithout,
 } from './library-cursor';
 import { extendSelection } from './context-selection';
 import { movedPath, moveRange } from './media-path';
 import { passesTypeFilter } from './filter';
-import { libraryView } from './library-view';
+import {
+  currentItem,
+  groupsSimilar,
+  libraryView,
+  viewIndexOf,
+} from './library-view';
+import { indexSimilarSets, SimilarSets } from './similar-sets';
 import { appendUnique } from './scan-index';
 import {
   initSessionStore,
@@ -117,6 +122,8 @@ type LibraryState = {
   // flight — the UI marks the chips the results don't reflect yet, and a
   // cancelled or failed search reverts `query` to it.
   settledQuery: Query;
+  // Look-alikes to list as one item; null until they are loaded.
+  similarSets: SimilarSets | null;
   // When the in-flight search started (entry of runningQuery/loadingFromDB).
   // Only meaningful while one is running.
   queryStartedAt: number;
@@ -304,35 +311,37 @@ function finishFsScan(
     'name') as Settings['sortBy'];
 
   let finalCursor = fallbackCursor;
+  let openPath: string | undefined;
   if (Array.isArray(lib) && lib.length > 0) {
     // Seed with the id the view will actually render under: for
     // shuffle/battle the order depends on it, so a throwaway id here would
     // land the cursor on the wrong item. It also warms filter's memo for the
     // next render.
-    const sorted = libraryView({
+    const scanned = {
       ...context,
       libraryLoadId: newLibraryLoadId,
       library: lib,
       settings: { ...context.settings, sortBy: restoredSortBy },
-    });
+      settledQuery: { predicates: [] },
+    };
     const preferredPaths = [
       context.pinnedPath || undefined,
       context.library[context.cursor]?.path || undefined,
     ].filter(Boolean) as string[];
 
     for (const p of preferredPaths) {
-      const idx = findPathIndex(sorted, p, path.normalize);
+      const idx = viewIndexOf(scanned, p);
       if (idx !== -1) {
         finalCursor = idx;
         break;
       }
     }
-    updatePersistedCursor(context, finalCursor);
+    openPath = libraryView(scanned)[finalCursor]?.path;
   }
 
   setSessionValues({
     library: { library: lib, initialFile: context.initialFile },
-    cursor: { cursor: finalCursor },
+    cursor: { cursor: finalCursor, path: openPath },
   });
 
   return {
@@ -406,16 +415,21 @@ const setLibrary = assign<LibraryState, AnyEventObject>({
     // land on this item") wins over the loader's default cursor when it is
     // in the result set; otherwise the loader's cursor stands.
     let cursor: number = event.data.cursor;
+    const loaded = {
+      ...context,
+      libraryLoadId: loadId,
+      library,
+      settledQuery: context.query,
+    };
     if (context.pinnedPath) {
-      const view = libraryView({ ...context, libraryLoadId: loadId, library });
-      const idx = findPathIndex(view ?? [], context.pinnedPath, path.normalize);
+      const idx = viewIndexOf(loaded, context.pinnedPath);
       if (idx >= 0) cursor = idx;
     }
     (event as any).__cursor = cursor;
     // Update library and cursor data using session store (async, debounced)
     setSessionValues({
       library: { library, initialFile: context.initialFile },
-      cursor: { cursor },
+      cursor: { cursor, path: libraryView(loaded)?.[cursor]?.path },
     });
     return library;
   },
@@ -439,6 +453,49 @@ const captureFsBase = assign<LibraryState, AnyEventObject>({
     c.currentStateType === 'fs' ? c.initialFile : c.previousInitialFile,
 });
 
+// Listing look-alikes as one item makes the cursor's place depend on which
+// files are left: removing one can bring another of its set up elsewhere, and
+// the sets can load, change or be switched off while a picture is open. These
+// two run before and after such a change. notePlace remembers the list (on the
+// event, as setLibrary does), keepPlace puts the cursor on the same file, or
+// its set's item, or whatever followed it.
+const notePlace = (always: boolean) =>
+  assign<LibraryState, AnyEventObject>((context, event) => {
+    (event as any).__place =
+      always || groupsSimilar(context)
+        ? { view: libraryView(context), cursor: context.cursor }
+        : null;
+    return {};
+  });
+
+// Only the setting that changes the grouping itself.
+const notePlaceForGrouping = assign<LibraryState, AnyEventObject>(
+  (context, event) => {
+    (event as any).__place =
+      event.data?.groupSimilar !== undefined
+        ? { view: libraryView(context), cursor: context.cursor }
+        : null;
+    return {};
+  }
+);
+
+const keepPlace = assign<LibraryState, AnyEventObject>((context, event) => {
+  const place = (event as any).__place as {
+    view: Item[];
+    cursor: number;
+  } | null;
+  if (!place) return {};
+  let cursor = viewIndexOf(context, place.view[place.cursor]?.path);
+  if (cursor < 0) {
+    const view = libraryView(context);
+    const at = new Map(view.map((item, i) => [item, i]));
+    const next = place.view.slice(place.cursor).find((item) => at.has(item));
+    cursor = next ? at.get(next)! : Math.max(0, view.length - 1);
+  }
+  updatePersistedCursor(context, cursor);
+  return { cursor };
+});
+
 const clearPersistedLibrary = () => {
   // Clear all session data using the new session store
   clearSessionKeys(['library', 'cursor', 'query', 'previous']);
@@ -449,6 +506,7 @@ const updatePersistedCursor = (context: LibraryState, cursor: number) => {
   setSessionValue('cursor', {
     cursor,
     scrollPosition: context.scrollPosition,
+    path: libraryView(context)?.[cursor]?.path,
   });
 };
 
@@ -688,6 +746,7 @@ const getInitialContext = (): LibraryState => {
     ['descriptionOverlaySize', 18],
     ['descriptionOverlayPadding', 4],
     ['showNewJobOutput', false],
+    ['groupSimilar', true],
     ['incrementCursor', 'arrowright'],
     ['decrementCursor', 'arrowleft'],
     ['toggleTagPreview', 'shift'],
@@ -774,6 +833,7 @@ const getInitialContext = (): LibraryState => {
     previousInitialFile: '',
     queryHistory: [],
     settledQuery: { predicates: [] },
+    similarSets: null,
     queryStartedAt: 0,
     scrollPosition: 0,
     previousScrollPosition: 0,
@@ -844,6 +904,7 @@ const getInitialContext = (): LibraryState => {
       descriptionOverlaySize: batched['descriptionOverlaySize'] as number,
       descriptionOverlayPadding: batched['descriptionOverlayPadding'] as number,
       showNewJobOutput: batched['showNewJobOutput'] as boolean,
+      groupSimilar: batched['groupSimilar'] as boolean,
     },
     hotKeys: {
       incrementCursor: batched['incrementCursor'] as string,
@@ -1284,86 +1345,90 @@ export const libraryMachine = createMachine(
             }),
           },
           CHANGE_SETTING: {
-            actions: assign<LibraryState, AnyEventObject>({
-              settings: (context, event) => {
-                const processedData = { ...event.data };
+            actions: [
+              notePlaceForGrouping,
+              assign<LibraryState, AnyEventObject>({
+                settings: (context, event) => {
+                  const processedData = { ...event.data };
 
-                // Battle mode drives its own pairing order: entering it
-                // switches sort to 'battle' (informative pair selection in
-                // filter.ts); leaving it falls back to shuffle so the
-                // battle ordering doesn't linger in normal browsing.
-                if (
-                  processedData.battleMode === true &&
-                  processedData.sortBy === undefined
-                ) {
-                  processedData.sortBy = 'battle';
-                } else if (
-                  processedData.battleMode === false &&
-                  processedData.sortBy === undefined &&
-                  context.settings.sortBy === 'battle'
-                ) {
-                  processedData.sortBy = 'shuffle';
-                }
-
-                let changed = false;
-                for (const key in processedData) {
-                  // Clamp volume to valid range [0, 1]
+                  // Battle mode drives its own pairing order: entering it
+                  // switches sort to 'battle' (informative pair selection in
+                  // filter.ts); leaving it falls back to shuffle so the
+                  // battle ordering doesn't linger in normal browsing.
                   if (
-                    key === 'volume' &&
-                    typeof processedData[key] === 'number'
+                    processedData.battleMode === true &&
+                    processedData.sortBy === undefined
                   ) {
-                    processedData[key] = clampVolume(processedData[key]);
+                    processedData.sortBy = 'battle';
+                  } else if (
+                    processedData.battleMode === false &&
+                    processedData.sortBy === undefined &&
+                    context.settings.sortBy === 'battle'
+                  ) {
+                    processedData.sortBy = 'shuffle';
                   }
 
-                  // An unchanged value costs nothing: no config write (each
-                  // store.set is a file write on the main process) and no new
-                  // settings object, which would re-render every component
-                  // selecting settings — every visible grid cell included.
-                  if (
-                    processedData[key] ===
-                    (context.settings as Record<string, unknown>)[key]
-                  ) {
-                    continue;
+                  let changed = false;
+                  for (const key in processedData) {
+                    // Clamp volume to valid range [0, 1]
+                    if (
+                      key === 'volume' &&
+                      typeof processedData[key] === 'number'
+                    ) {
+                      processedData[key] = clampVolume(processedData[key]);
+                    }
+
+                    // An unchanged value costs nothing: no config write (each
+                    // store.set is a file write on the main process) and no new
+                    // settings object, which would re-render every component
+                    // selecting settings — every visible grid cell included.
+                    if (
+                      processedData[key] ===
+                      (context.settings as Record<string, unknown>)[key]
+                    ) {
+                      continue;
+                    }
+                    changed = true;
+                    store.set(key, processedData[key]);
+                    // Handle alwaysOnTop setting specially
+                    if (key === 'alwaysOnTop') {
+                      send(
+                        'set-always-on-top',
+                        [processedData[key]]
+                      );
+                    }
                   }
-                  changed = true;
-                  store.set(key, processedData[key]);
-                  // Handle alwaysOnTop setting specially
-                  if (key === 'alwaysOnTop') {
-                    send(
-                      'set-always-on-top',
-                      [processedData[key]]
-                    );
+                  if (!changed) return context.settings;
+                  return {
+                    ...context.settings,
+                    ...processedData,
+                  };
+                },
+                libraryLoadId: (context, event) => {
+                  const nextSortBy = event?.data?.sortBy as
+                    | Settings['sortBy']
+                    | undefined;
+                  // Picking "Shuffle" in the sort picker always re-seeds, even
+                  // when shuffle is already active — choosing it again is a
+                  // request for a new order, not a no-op.
+                  if (nextSortBy === 'shuffle') {
+                    return newLoadId();
                   }
-                }
-                if (!changed) return context.settings;
-                return {
-                  ...context.settings,
-                  ...processedData,
-                };
-              },
-              libraryLoadId: (context, event) => {
-                const nextSortBy = event?.data?.sortBy as
-                  | Settings['sortBy']
-                  | undefined;
-                // Picking "Shuffle" in the sort picker always re-seeds, even
-                // when shuffle is already active — choosing it again is a
-                // request for a new order, not a no-op.
-                if (nextSortBy === 'shuffle') {
-                  return newLoadId();
-                }
-                // Toggling battle mode reorders (new pair / back to
-                // shuffle), so it always needs a fresh seed.
-                if (event?.data?.battleMode !== undefined) {
-                  return newLoadId();
-                }
-                return context.libraryLoadId;
-              },
-              // The battle pair lives at view positions 0/1, so entering
-              // battle mode must move the cursor there (BATTLE_MODE has no
-              // resetCursor flag — it's a plain toggle setting).
-              cursor: (context, event) =>
-                event?.data?.battleMode === true ? 0 : context.cursor,
-            }),
+                  // Toggling battle mode reorders (new pair / back to
+                  // shuffle), so it always needs a fresh seed.
+                  if (event?.data?.battleMode !== undefined) {
+                    return newLoadId();
+                  }
+                  return context.libraryLoadId;
+                },
+                // The battle pair lives at view positions 0/1, so entering
+                // battle mode must move the cursor there (BATTLE_MODE has no
+                // resetCursor flag — it's a plain toggle setting).
+                cursor: (context, event) =>
+                  event?.data?.battleMode === true ? 0 : context.cursor,
+              }),
+              keepPlace,
+            ],
           },
           SET_AVAILABLE_AUDIO_TRACKS: {
             actions: assign<LibraryState, AnyEventObject>({
@@ -1740,6 +1805,15 @@ export const libraryMachine = createMachine(
               }),
             }),
           },
+          SIMILAR_SETS_LOADED: {
+            actions: [
+              notePlace(true),
+              assign<LibraryState, AnyEventObject>({
+                similarSets: (_context, event) => indexSimilarSets(event.data),
+              }),
+              keepPlace,
+            ],
+          },
           CLEAR_SCROLL_TO_CURSOR: {
             actions: assign<LibraryState, AnyEventObject>({
               scrollToCursorEventId: () => null,
@@ -1758,10 +1832,9 @@ export const libraryMachine = createMachine(
               ),
               assign<LibraryState, AnyEventObject>({
                 cursor: (context, event) => {
-                  const cursor = findPathIndex(
-                    libraryView(context),
-                    event.currentItem?.path,
-                    path.normalize
+                  const cursor = viewIndexOf(
+                    context,
+                    event.currentItem?.path
                   );
                   const finalCursor = cursor > -1 ? cursor : 0;
                   updatePersistedCursor(context, finalCursor);
@@ -1802,15 +1875,12 @@ export const libraryMachine = createMachine(
                 );
                 const added = library !== context.library;
                 const loadId = added ? newLoadId() : context.libraryLoadId;
-                const view = libraryView({
-                  ...context,
-                  libraryLoadId: loadId,
-                  library,
-                });
-                const idx = findPathIndex(view, paths[0], path.normalize);
+                const revealed = { ...context, libraryLoadId: loadId, library };
+                const view = libraryView(revealed);
+                const idx = viewIndexOf(revealed, paths[0]);
                 if (idx < 0 && !added) return {};
                 const cursor = idx > -1 ? idx : context.cursor;
-                updatePersistedCursor(context, cursor);
+                updatePersistedCursor(revealed, cursor);
                 return {
                   library,
                   libraryLoadId: loadId,
@@ -2234,15 +2304,13 @@ export const libraryMachine = createMachine(
                     if (previousSelectedPath) {
                       // Same id the view will render under — see the onDone
                       // handler above.
-                      const sorted = libraryView({
-                        ...context,
-                        libraryLoadId: nextLibraryLoadId,
-                        library: updatedLibrary,
-                      });
-                      const newIndex = findPathIndex(
-                        sorted,
-                        previousSelectedPath,
-                        path.normalize
+                      const newIndex = viewIndexOf(
+                        {
+                          ...context,
+                          libraryLoadId: nextLibraryLoadId,
+                          library: updatedLibrary,
+                        },
+                        previousSelectedPath
                       );
                       if (newIndex !== -1) {
                         updatePersistedCursor(context, newIndex);
@@ -2320,60 +2388,71 @@ export const libraryMachine = createMachine(
             },
           },
           loadingFromPersisted: {
-            entry: assign<LibraryState, AnyEventObject>({
-              library: (context) => {
-                // Use session store cache (sync read from memory)
-                const persistedData = getSessionValue('library');
-                return persistedData ? persistedData.library : [];
-              },
-              initialFile: (context) => {
-                const persistedData = getSessionValue('library');
-                return persistedData
-                  ? persistedData.initialFile
-                  : context.initialFile;
-              },
-              cursor: () => {
-                const cursorData = getSessionValue('cursor');
-                return cursorData ? cursorData.cursor : 0;
-              },
-              scrollPosition: () => {
-                const cursorData = getSessionValue('cursor');
-                return cursorData?.scrollPosition ?? 0;
-              },
-              previousLibrary: () => {
-                const previousData = getSessionValue('previous');
-                return previousData ? previousData.previousLibrary : [];
-              },
-              previousCursor: () => {
-                const previousData = getSessionValue('previous');
-                return previousData ? previousData.previousCursor : 0;
-              },
-              previousInitialFile: () => {
-                const previousData = getSessionValue('previous');
-                return previousData?.previousInitialFile ?? '';
-              },
-              dbQuery: () => {
-                const queryData = getSessionValue('query');
-                return queryData ? queryData.dbQuery : { tags: [] };
-              },
-              query: () => {
-                return restoredQuery().query;
-              },
-              toasts: addRestoredQueryToast,
-              mostRecentTag: () => {
-                const queryData = getSessionValue('query');
-                return queryData ? queryData.mostRecentTag : '';
-              },
-              mostRecentCategory: () => {
-                const queryData = getSessionValue('query');
-                return queryData ? queryData.mostRecentCategory : '';
-              },
-              textFilter: () => {
-                const queryData = getSessionValue('query');
-                return queryData ? queryData.textFilter : '';
-              },
-              libraryLoadId: () => newLoadId(),
-            }),
+            entry: [
+              assign<LibraryState, AnyEventObject>({
+                library: (context) => {
+                  // Use session store cache (sync read from memory)
+                  const persistedData = getSessionValue('library');
+                  return persistedData ? persistedData.library : [];
+                },
+                initialFile: (context) => {
+                  const persistedData = getSessionValue('library');
+                  return persistedData
+                    ? persistedData.initialFile
+                    : context.initialFile;
+                },
+                cursor: () => {
+                  const cursorData = getSessionValue('cursor');
+                  return cursorData ? cursorData.cursor : 0;
+                },
+                scrollPosition: () => {
+                  const cursorData = getSessionValue('cursor');
+                  return cursorData?.scrollPosition ?? 0;
+                },
+                previousLibrary: () => {
+                  const previousData = getSessionValue('previous');
+                  return previousData ? previousData.previousLibrary : [];
+                },
+                previousCursor: () => {
+                  const previousData = getSessionValue('previous');
+                  return previousData ? previousData.previousCursor : 0;
+                },
+                previousInitialFile: () => {
+                  const previousData = getSessionValue('previous');
+                  return previousData?.previousInitialFile ?? '';
+                },
+                dbQuery: () => {
+                  const queryData = getSessionValue('query');
+                  return queryData ? queryData.dbQuery : { tags: [] };
+                },
+                query: () => {
+                  return restoredQuery().query;
+                },
+                toasts: addRestoredQueryToast,
+                mostRecentTag: () => {
+                  const queryData = getSessionValue('query');
+                  return queryData ? queryData.mostRecentTag : '';
+                },
+                mostRecentCategory: () => {
+                  const queryData = getSessionValue('query');
+                  return queryData ? queryData.mostRecentCategory : '';
+                },
+                textFilter: () => {
+                  const queryData = getSessionValue('query');
+                  return queryData ? queryData.textFilter : '';
+                },
+                libraryLoadId: () => newLoadId(),
+              }),
+              // The place in the list depends on which look-alikes were listed
+              // as one item then, and those aren't loaded yet: go by the file.
+              assign<LibraryState, AnyEventObject>((context) => {
+                const index = viewIndexOf(
+                  context,
+                  getSessionValue('cursor')?.path
+                );
+                return index > -1 ? { cursor: index } : {};
+              }),
+            ],
             always: [
               { target: 'loadedFromDB', cond: hasPersistedFilter },
               { target: 'loadedFromFS' },
@@ -2418,7 +2497,10 @@ export const libraryMachine = createMachine(
                     library: context.library,
                     initialFile: context.initialFile,
                   },
-                  cursor: { cursor: context.cursor },
+                  cursor: {
+                    cursor: context.cursor,
+                    path: currentItem(context)?.path,
+                  },
                 });
               },
             ],
@@ -2486,6 +2568,7 @@ export const libraryMachine = createMachine(
               DELETE_FILE: {
                 cond: (context: LibraryState) => context.canWrite,
                 actions: [
+                  notePlace(false),
                   assign<LibraryState, AnyEventObject>({
                     library: (context, event) => {
                       try {
@@ -2520,6 +2603,7 @@ export const libraryMachine = createMachine(
                     // DELETED_ASSIGNMENT).
                     preserveScrollFromLoadId: (context) => context.libraryLoadId,
                   }),
+                  keepPlace,
                   assign<LibraryState, AnyEventObject>({
                     toasts: (context, event) => {
                       const filename =
@@ -2550,6 +2634,7 @@ export const libraryMachine = createMachine(
               REMOVE_MERGED_FILES: {
                 cond: (context: LibraryState) => context.canWrite,
                 actions: [
+                  notePlace(false),
                   assign<LibraryState, AnyEventObject>({
                     library: (context, event) => {
                       let lib = context.library;
@@ -2573,11 +2658,13 @@ export const libraryMachine = createMachine(
                     // In-place removal — keep the list where it is.
                     preserveScrollFromLoadId: (context) => context.libraryLoadId,
                   }),
+                  keepPlace,
                 ],
               },
               FORGET_FILE: {
                 cond: (context: LibraryState) => context.canWrite,
                 actions: [
+                  notePlace(false),
                   assign<LibraryState, AnyEventObject>({
                     library: (context, event) =>
                       libraryWithout(context.library, event.data.path),
@@ -2591,6 +2678,7 @@ export const libraryMachine = createMachine(
                     // In-place removal — keep the list where it is.
                     preserveScrollFromLoadId: (context) => context.libraryLoadId,
                   }),
+                  keepPlace,
                   assign<LibraryState, AnyEventObject>({
                     toasts: (context, event) => {
                       const filename =
@@ -2758,6 +2846,7 @@ export const libraryMachine = createMachine(
                   onDone: {
                     target: 'idle',
                     actions: [
+                      notePlace(false),
                       assign<LibraryState, AnyEventObject>((context, event) => {
                         const { added, removed } = event.data as {
                           added: Item[];
@@ -2865,6 +2954,7 @@ export const libraryMachine = createMachine(
                           toasts: [...context.toasts, newToast],
                         };
                       }),
+                      keepPlace,
                     ],
                   },
                   onError: {
@@ -3074,6 +3164,7 @@ export const libraryMachine = createMachine(
               DELETE_FILE: {
                 cond: (context: LibraryState) => context.canWrite,
                 actions: [
+                  notePlace(false),
                   assign<LibraryState, AnyEventObject>({
                     library: (context, event) => {
                       try {
@@ -3108,6 +3199,7 @@ export const libraryMachine = createMachine(
                     // DELETED_ASSIGNMENT).
                     preserveScrollFromLoadId: (context) => context.libraryLoadId,
                   }),
+                  keepPlace,
                   assign<LibraryState, AnyEventObject>({
                     toasts: (context, event) => {
                       const filename =
@@ -3138,6 +3230,7 @@ export const libraryMachine = createMachine(
               REMOVE_MERGED_FILES: {
                 cond: (context: LibraryState) => context.canWrite,
                 actions: [
+                  notePlace(false),
                   assign<LibraryState, AnyEventObject>({
                     library: (context, event) => {
                       let lib = context.library;
@@ -3161,11 +3254,13 @@ export const libraryMachine = createMachine(
                     // In-place removal — keep the list where it is.
                     preserveScrollFromLoadId: (context) => context.libraryLoadId,
                   }),
+                  keepPlace,
                 ],
               },
               FORGET_FILE: {
                 cond: (context: LibraryState) => context.canWrite,
                 actions: [
+                  notePlace(false),
                   assign<LibraryState, AnyEventObject>({
                     library: (context, event) =>
                       libraryWithout(context.library, event.data.path),
@@ -3179,6 +3274,7 @@ export const libraryMachine = createMachine(
                     // In-place removal — keep the list where it is.
                     preserveScrollFromLoadId: (context) => context.libraryLoadId,
                   }),
+                  keepPlace,
                   assign<LibraryState, AnyEventObject>({
                     toasts: (context, event) => {
                       const filename =
@@ -3448,9 +3544,14 @@ const GlobalStateProviderInner = (props: Props) => {
   // Persist scroll position only when the app is about to close
   React.useEffect(() => {
     const handleBeforeUnload = () => {
-      const { scrollPosition, cursor } = libraryService.getSnapshot().context;
+      const { context } = libraryService.getSnapshot();
+      const { scrollPosition, cursor } = context;
       // Update session store and flush to ensure data is written
-      setSessionValue('cursor', { cursor, scrollPosition });
+      setSessionValue('cursor', {
+        cursor,
+        scrollPosition,
+        path: currentItem(context)?.path,
+      });
       // Note: flushSession is async but beforeunload doesn't wait.
       // The session store on main process will handle this via 'before-quit' event.
       flushSession();

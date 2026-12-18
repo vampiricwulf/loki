@@ -30,6 +30,7 @@ const EVENT_TYPES = [
   'metadata-updated',
   'people-updated',
   'duplicates-updated',
+  'similar-sets-updated',
   'stats',
 ];
 

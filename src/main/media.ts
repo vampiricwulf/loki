@@ -676,6 +676,7 @@ const MOVABLE_PATH_COLUMNS: Array<{ table: string; column: string }> = [
   { table: 'face_scan', column: 'media_path' },
   { table: 'battle', column: 'winner_path' },
   { table: 'battle', column: 'loser_path' },
+  { table: 'similar_member', column: 'media_path' },
 ];
 
 /** Thrown when the destination already belongs to another media row. */
@@ -807,7 +808,11 @@ const moveMedia =
           const set = rewriteExpr(quoted, from, to, prefix);
           // eslint-disable-next-line no-await-in-loop
           const res = await db.run(
-            `UPDATE ${table} SET ${quoted} = ${set.expr} WHERE ${where.where}`,
+            // Older versions left rows here for files that are gone; the moved
+            // file takes the place of one at its new path.
+            `UPDATE ${
+              table === 'similar_member' ? 'OR REPLACE ' : ''
+            }${table} SET ${quoted} = ${set.expr} WHERE ${where.where}`,
             [...set.args, ...where.args],
             `moveMedia:${table}.${column}`
           );
@@ -867,11 +872,12 @@ export async function eraseMediaReferences(
     faces: 0,
     battles: 0,
   };
-  const [hasEmbeddings, hasFaces, hasFaceScan, hasPerson] = await Promise.all(
-    ['media_embedding', 'face', 'face_scan', 'person'].map((t) =>
-      tableExists(db, t)
-    )
-  );
+  const [hasEmbeddings, hasFaces, hasFaceScan, hasPerson, hasSimilar] =
+    await Promise.all(
+      ['media_embedding', 'face', 'face_scan', 'person', 'similar_member'].map(
+        (t) => tableExists(db, t)
+      )
+    );
 
   await db.withTransaction(async () => {
     const tags = await db.run(
@@ -946,6 +952,14 @@ export async function eraseMediaReferences(
         'DELETE FROM face_scan WHERE media_path = ?',
         [filePath],
         'forgetMedia:faceScan'
+      );
+    }
+
+    if (hasSimilar) {
+      await db.run(
+        'DELETE FROM similar_member WHERE media_path = ?',
+        [filePath],
+        'forgetMedia:similar'
       );
     }
 

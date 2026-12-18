@@ -187,6 +187,21 @@ describe('moveMedia', () => {
     await db.close();
   });
 
+  it('keeps the file in its set of similar images, over a stale row', async () => {
+    const db = await makeDb();
+    await db.run(
+      'CREATE TABLE similar_member (media_path TEXT PRIMARY KEY, set_id INTEGER)'
+    );
+    await seed(db, '/old/a.jpg');
+    await db.run(
+      "INSERT INTO similar_member VALUES ('/old/a.jpg', 1), ('/new/a.jpg', 2)"
+    );
+    await call(db, '/old/a.jpg', '/new/a.jpg');
+    expect(await db.all('SELECT * FROM similar_member', [])).toEqual([
+      { media_path: '/new/a.jpg', set_id: 1 },
+    ]);
+  });
+
   it('skips server-only tables a viewer library does not have', async () => {
     const db = new Database(':memory:');
     await db.ready;

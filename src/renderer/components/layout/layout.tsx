@@ -14,6 +14,7 @@ import { GlobalStateContext } from '../../state';
 import { appArgs, store } from '../../platform';
 import { Detail } from '../detail/detail';
 import { libraryView } from 'renderer/library-view';
+import SimilarSetsLoader from './similar-sets-loader';
 import { List } from '../list/list';
 import './panels.css';
 import Taxonomy from '../taxonomy/taxonomy';
@@ -152,7 +153,8 @@ const Layout = () => {
     (a, b) =>
       a.libraryLoadId === b.libraryLoadId &&
       a.filters === b.filters &&
-      a.sortBy === b.sortBy
+      a.sortBy === b.sortBy &&
+      a.library === b.library
   );
 
   const comicMode = useSelector(
@@ -313,6 +315,7 @@ const Layout = () => {
     <>
       <CommandPalette />
       <ContextPalette />
+      <SimilarSetsLoader />
       <TransformFlow />
       <TrainLoraHost />
       <EngineSetupDialog />

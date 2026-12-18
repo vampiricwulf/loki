@@ -724,6 +724,14 @@ const CommandPalette: React.FC<CommandPaletteProps> = () => {
     libraryService,
     (state) => state.context.library
   );
+  const similarSets = useSelector(
+    libraryService,
+    (state) => state.context.similarSets
+  );
+  const settledQuery = useSelector(
+    libraryService,
+    (state) => state.context.settledQuery
+  );
   const storedCategories = useSelector(
     libraryService,
     (state) => state.context.storedCategories
@@ -741,8 +749,17 @@ const CommandPalette: React.FC<CommandPaletteProps> = () => {
         textFilter,
         library: rawLibrary,
         settings,
+        similarSets,
+        settledQuery,
       }),
-    [libraryLoadId, textFilter, rawLibrary, settings]
+    [
+      libraryLoadId,
+      textFilter,
+      rawLibrary,
+      settings,
+      similarSets,
+      settledQuery,
+    ]
   );
   const currentItem = useMemo(() => library[cursor], [library, cursor]);
   // const fileType = useMemo(() => currentItem?.path ? getFileType(currentItem.path) : '', [currentItem]); // Uncomment if needed

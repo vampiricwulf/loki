@@ -2,7 +2,7 @@
 import { useEffect, useState, useContext } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSelector } from '@xstate/react';
-import { libraryView } from '../../library-view';
+import { fullView, libraryView, viewSize } from '../../library-view';
 import { GlobalStateContext, Item } from '../../state';
 import { invoke, send } from '../../platform';
 import { createDescriptionJob } from '../metadata/create-description-job';
@@ -23,7 +23,8 @@ type ActionMap = {
 // IPC + toast-dispatch logic in each handler.
 async function copyPathsToClipboard(
   libraryService: { send: (event: { type: string; data: unknown }) => void },
-  paths: string[]
+  paths: string[],
+  what = `${paths.length} ${paths.length === 1 ? 'file' : 'files'}`
 ): Promise<void> {
   if (paths.length === 0) return;
   try {
@@ -33,7 +34,7 @@ async function copyPathsToClipboard(
       data: {
         type: 'success',
         title: 'Copied to clipboard',
-        message: `${paths.length} ${paths.length === 1 ? 'file' : 'files'}`,
+        message: what,
         durationMs: 2500,
       },
     });
@@ -128,12 +129,24 @@ export default function HotKeyController() {
     (a, b) => a === b
   );
 
-  const filteredLibrary = libraryView({
+  const similarSets = useSelector(
+    libraryService,
+    (state) => state.context.similarSets
+  );
+  const settledQuery = useSelector(
+    libraryService,
+    (state) => state.context.settledQuery
+  );
+
+  const view = {
     libraryLoadId,
     textFilter,
     library,
     settings,
-  });
+    similarSets,
+    settledQuery,
+  };
+  const filteredLibrary = libraryView(view);
 
   const item = filteredLibrary[cursor];
 
@@ -557,7 +570,8 @@ export default function HotKeyController() {
         e.preventDefault();
         copyPathsToClipboard(
           libraryService,
-          filteredLibrary.map((item: Item) => item.path)
+          fullView(view).map((item: Item) => item.path),
+          viewSize(view)
         );
       },
       up: () => {},
