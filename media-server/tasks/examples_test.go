@@ -44,10 +44,10 @@ func TestLibraryRefreshExample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(wts) != 4 {
-		t.Fatalf("%d jobs, want 4", len(wts))
+	if len(wts) != 6 {
+		t.Fatalf("%d jobs, want 6", len(wts))
 	}
-	for cmd, after := range map[string]string{"thumbnail-cleanup": "cleanup", "ingest": "thumbs", "process": "ingest"} {
+	for cmd, after := range map[string]string{"thumbnail-cleanup": "cleanup", "ingest": "thumbs", "process": "ingest", "group-similar": "process", "search-indexes": "similar"} {
 		wt := taskByCommand(t, wts, cmd)
 		found := false
 		for _, d := range wt.Dependencies {
