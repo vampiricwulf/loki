@@ -16,6 +16,7 @@ See **[FORK_CHANGES.md](FORK_CHANGES.md)** for the full guide: commit hashes, wh
 | Corrupt files are skipped | Undecodable files are skipped by Auto Tag, Embed and Faces instead of failing every run |
 | Date sort uses the file's modified time | A new `media.mtime` column, used by the viewer and server date sort, the File Info card and the Media Browser |
 | Workflow improvements | Every task has **run after** / **run next** sockets, an example Library Refresh workflow, and a Run a Workflow panel on the Home page |
+| A typed search line | The viewer's search box takes a line with E-Hentai's operators (`"long hair" -comic ~cat$ ~dog$ people:anna`) and suggests tags while you type |
 
 ![Run a Workflow panel on the Home page](docs/fork/home-run-workflow.png)
 

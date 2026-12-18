@@ -14,6 +14,7 @@ The version in `package.json` is the same as upstream's (2.40.0), and the fork d
 | 4 | [Corrupt files are skipped, not retried forever](#4-corrupt-files-are-skipped-not-retried-forever) | tagger, embed, faces workers | `162fab9` (needs 3) | medium |
 | 5 | [Date sort uses the file's real modified time](#5-date-sort-uses-the-files-real-modified-time) | server, viewer, web UI | `4d27acc` `2fa534b` `18b584e` `caa36a8` `8dca9af` | large |
 | 6 | [Workflow ordering, examples, and running from Home](#6-workflow-ordering-examples-and-running-from-home) | workflow editor, Home page | `94004f6` `fc7db26` `13834ed` `a4e7f08` | medium |
+| 7 | [A typed search line](#7-a-typed-search-line) | viewer, server | `76c5648` `1865476` `471496a` `edd6ce5` `9b15f4a` (needs `4d27acc` and `2fa534b` from 5) | large |
 
 Each commit makes one change. The history is a straight line on top of upstream `master`:
 
@@ -34,6 +35,11 @@ gitGraph
   commit id: "fc7db26 labels"
   commit id: "13834ed examples"
   commit id: "a4e7f08 Home panel"
+  commit id: "76c5648 LINE queries"
+  commit id: "1865476 orientation"
+  commit id: "471496a line jobs"
+  commit id: "edd6ce5 parser"
+  commit id: "9b15f4a search line"
 ```
 
 ### Taking everything
@@ -41,7 +47,7 @@ gitGraph
 ```bash
 git remote add wulf https://github.com/vampiricwulf/loki.git
 git fetch wulf
-git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08
+git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a
 ```
 
 The result is the same as this fork's `master`, apart from this guide and the README.
@@ -54,7 +60,7 @@ Use that feature's commits from the table, in the order shown. For example, to t
 git cherry-pick -x 94004f6 fc7db26 13834ed a4e7f08
 ```
 
-Within a group the commits build on each other, so take the whole group or a prefix of it. In feature 5, `4d27acc` is the base and the other four add to it. In feature 6, `94004f6` is the base. Feature 4 needs feature 3: without it, `.m4v` and `.avif` files would be skipped for good instead of tagged.
+Within a group the commits build on each other, so take the whole group or a prefix of it. In feature 5, `4d27acc` is the base and the other four add to it. In feature 6, `94004f6` is the base. Feature 7 needs the first two commits of feature 5, because its queries return the modified time. `1865476` is a separate fix that can be taken alone. Feature 4 needs feature 3: without it, `.m4v` and `.avif` files would be skipped for good instead of tagged.
 
 The ONNX workers (`cmd/onnxtag`, `cmd/embed`) are built separately from the server. Features 1 and 4 change them, so they need rebuilding with `media-server/scripts/fetch-bundled-deps.{ps1,sh}` as well as the server.
 
@@ -185,6 +191,40 @@ The example's Process step includes the `mtime` op from feature 5. Without featu
 
 ![Run a Workflow panel above Active Jobs](docs/fork/home-run-workflow.png)
 
+## 7. A typed search line
+
+Commits `76c5648` (queries), `1865476` (orientation in jobs), `471496a` (jobs), `edd6ce5` (parser) and `9b15f4a` (search box).
+
+The search box in the command palette and the taxonomy sidebar is now one line of text with E-Hentai's search operators. The line is the whole search; only similarity searches (find similar, search by meaning, screen clip, face) are still chips beside it.
+
+| Typed | Finds |
+|---|---|
+| `smile` | a tag with a word starting with "smile", or such a word in the file name |
+| `"long hair"` or `long_hair` | one term of several words |
+| `smil*` or `smil%` | the same as `smil`: a term already matches whatever follows it. With two letters it matters: `ex` is the exact tag, `ex*` is any word starting with it |
+| `-comic` | leaves those files out |
+| `~cat$ ~dog$` | at least one of the `~` terms |
+| `smile$` | exactly the tag `smile`, in any case |
+| `people:anna` | a tag in that category |
+| `tag:` `title:` `comment:` `path:` `hash:` `in:` `orientation:` | tags only, file name only, description, path, hash, a whole category, shape |
+
+![Typing a term in the palette suggests the tags that finish it](docs/fork/search-line-palette.png)
+
+- Typing suggests tags for the term at the caret. Down and Up choose one, Enter or Tab puts it in the line, and Enter with nothing chosen runs the search.
+- Clicking a tag edits the line: Intersection adds `tag$`, Union adds `~tag$`, Exclusive replaces the line.
+- Small words such as `big` join their neighbour, as on E-Hentai, and the box says how the line was read.
+- The AND/OR button on each chip is gone. A saved search is rewritten as a line; one that can't be written exactly, such as (a and b) or c, becomes the nearest line and a message says so.
+
+![The box says how short words were read](docs/fork/search-line-sidebar.png)
+
+**`76c5648`: query mode `LINE`**, in `src/main/query-sql.ts` and `POST /api/media/query`. Every plain predicate applies, no excluded one, and at least one of those marked `any`. The existing modes are unchanged. Both builders are tested against one recorded file, `media-server/testdata/line-search-sql.json`; after an intended change, `LINE_SQL_UPDATE=1 go test . -run Line` rewrites it.
+
+**`1865476`: right-click jobs keep the orientation filter.** It was left out of the job's query, so the job ran on files the search didn't show.
+
+**`471496a`: jobs on a line search** carry it as one `line:"…"` condition. An older server would ignore that condition and run on the whole library, so the server now lists `line-search` under `features` in `GET /health`, and the viewer refuses to send such a job without it. Update the server along with the viewer. The last commit also routes tags containing `*` or `%` through this condition, so those only match literally in jobs once it is in.
+
+A plain word also looks at every file name, so it is slower than an exact tag on a large library. On a library of several hundred thousand files, one such search took 11.4 seconds the first time and 1.5 seconds after that.
+
 ---
 
-The screenshots come from a throwaway server with eight sample images. The Media Browser paths were shortened to `D:\Media\` for display.
+The screenshots come from throwaway servers with eight or nine sample images. The Media Browser paths were shortened to `D:\Media\` for display.
