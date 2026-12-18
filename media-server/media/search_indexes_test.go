@@ -92,6 +92,44 @@ func TestEnsureSearchIndexesCanRunAgain(t *testing.T) {
 	}
 }
 
+// Each of these repeats the start of another index, so it only costs space and
+// slows every tag write.
+func TestEnsureSearchIndexesDropsTheOnesTheyReplace(t *testing.T) {
+	db := schemaDB(t)
+	old := []string{"idx_mtc_tag_label", "idx_mtbc_tag_label", "idx_mtbc_media_path", "idx_media_path"}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_mtc_tag_label ON media_tag_by_category(tag_label);
+		CREATE INDEX IF NOT EXISTS idx_mtbc_tag_label ON media_tag_by_category(tag_label);
+		CREATE INDEX IF NOT EXISTS idx_mtbc_media_path ON media_tag_by_category(media_path);
+		CREATE INDEX IF NOT EXISTS idx_media_path ON media(path)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureSearchIndexes(context.Background(), db, t.Logf); err != nil {
+		t.Fatal(err)
+	}
+	// Opening the library again must not bring them back.
+	if err := InitializeSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range old {
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = ?`, name).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 0 {
+			t.Errorf("%s is still there", name)
+		}
+	}
+	for _, q := range []string{
+		"SELECT COUNT(*) FROM media_tag_by_category WHERE tag_label = 'a'",
+		"SELECT * FROM media_tag_by_category WHERE media_path = 'a'",
+		"SELECT * FROM media WHERE path = 'a'",
+	} {
+		if plan := queryPlan(t, db, q); !strings.HasPrefix(plan, "SEARCH") {
+			t.Errorf("%s: %s", q, plan)
+		}
+	}
+}
+
 // Building them locks a big library's database for a minute, which start-up
 // must not do to the viewer and the jobs.
 func TestStartUpBuildsThemOnlyForASmallLibrary(t *testing.T) {

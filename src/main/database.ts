@@ -335,7 +335,7 @@ export async function initDB(db: Database) {
   created_at INTEGER
 )`);
   // Match-count lookups filter on either side of the pairing. Wrapped like
-  // idx_mtc_tag_label below: index creation must never kill startup.
+  // the search indexes: index creation must never kill startup.
   try {
     await db.run(
       `CREATE INDEX IF NOT EXISTS idx_battle_winner ON battle(winner_path)`
@@ -458,31 +458,6 @@ export async function initDB(db: Database) {
         );
       }
     }
-  }
-
-  // Index on tag_label for the typed-query hot paths. Without this, every
-  // tag-based filter does a full table scan of media_tag_by_category. The
-  // composite PK (media_path, tag_label, ...) only helps queries that lead
-  // with media_path, so we still need a standalone index for tag_label.
-  //
-  // We don't add a separate index on media_path because the PK's leading
-  // column already covers `WHERE media_path = ?` lookups; adding one was
-  // redundant and contended with the Go media-server when both processes
-  // hold the DB open, producing SQLITE_BUSY on every Electron start.
-  //
-  // Index creation is wrapped in try/catch so a transient lock contention
-  // (or any other failure) cannot kill app startup. The app still works
-  // without the index — queries are just slower — and the next start will
-  // try again.
-  try {
-    await db.run(
-      `CREATE INDEX IF NOT EXISTS idx_mtc_tag_label ON media_tag_by_category(tag_label)`
-    );
-  } catch (e) {
-    console.warn(
-      '[initDB] failed to create idx_mtc_tag_label (will retry next start):',
-      e
-    );
   }
 
   // Wrapped so that a lock held by the media server can't stop the library

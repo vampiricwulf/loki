@@ -268,8 +268,6 @@ func ensureIndexes(db *sql.DB) error {
 	// Indexes for media_tag_by_category
 	if tableExists("media_tag_by_category") {
 		stmts := []string{
-			"CREATE INDEX IF NOT EXISTS idx_mtbc_media_path ON media_tag_by_category(media_path)",
-			"CREATE INDEX IF NOT EXISTS idx_mtbc_tag_label ON media_tag_by_category(tag_label)",
 			"CREATE INDEX IF NOT EXISTS idx_mtbc_category_label ON media_tag_by_category(category_label)",
 			"CREATE INDEX IF NOT EXISTS idx_mtbc_tag_category ON media_tag_by_category(tag_label, category_label)",
 		}
@@ -283,7 +281,6 @@ func ensureIndexes(db *sql.DB) error {
 	// Indexes for media
 	if tableExists("media") {
 		stmts := []string{
-			"CREATE INDEX IF NOT EXISTS idx_media_path ON media(path)",
 			"CREATE INDEX IF NOT EXISTS idx_media_has_description ON media(description) WHERE description IS NOT NULL AND description <> ''",
 			"CREATE INDEX IF NOT EXISTS idx_media_has_hash ON media(hash) WHERE hash IS NOT NULL AND hash <> ''",
 			"CREATE INDEX IF NOT EXISTS idx_media_has_size ON media(size) WHERE size IS NOT NULL",

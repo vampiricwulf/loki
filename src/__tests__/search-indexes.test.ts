@@ -21,8 +21,13 @@ test('creates the same indexes as the server, so neither program adds a second s
     path.join(__dirname, '../../media-server/media/search_indexes.go'),
     'utf8'
   );
-  expect(db.ran).toHaveLength(2);
-  expect(db.ran).toEqual(go.match(/CREATE INDEX IF NOT EXISTS[^`]*/g));
+  const creates = db.ran.filter((s) => s.startsWith('CREATE'));
+  expect(creates).toHaveLength(2);
+  expect(creates).toEqual(go.match(/CREATE INDEX IF NOT EXISTS[^`]*/g));
+  const redundant = go.match(/redundantIndexes = \[\]string\{([^}]*)\}/)?.[1];
+  expect(db.ran.slice(2)).toEqual(
+    redundant?.match(/idx_\w+/g)?.map((n) => `DROP INDEX IF EXISTS ${n}`)
+  );
 });
 
 test('leaves a big library to the job: building them locks its database', async () => {

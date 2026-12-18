@@ -2317,24 +2317,6 @@ func InitializeSchema(db *sql.DB) error {
 		return fmt.Errorf("failed to create api_keys table: %w", err)
 	}
 
-	// Index on tag_label for the typed-query hot paths. The composite PK on
-	// (media_path, tag_label, ...) only helps queries that lead with
-	// media_path; a standalone tag_label index is needed so `WHERE
-	// tag_label = ?` lookups don't full-scan.
-	//
-	// We deliberately don't add a separate index on media_path: the PK's
-	// leading column already covers those lookups, and adding a redundant
-	// one contended with the Electron client and produced SQLITE_BUSY on
-	// startup when both processes had the DB open.
-	//
-	// Errors are logged but never returned — index creation is a perf
-	// optimisation, never a correctness requirement.
-	if _, err := db.Exec(
-		`CREATE INDEX IF NOT EXISTS idx_mtc_tag_label ON media_tag_by_category(tag_label)`,
-	); err != nil {
-		log.Printf("warning: failed to create idx_mtc_tag_label (will retry on next start): %v", err)
-	}
-
 	// Create media_embedding table (visual similarity search). Sidecar table,
 	// model-keyed so re-embedding with a new model is non-destructive and
 	// multiple models can coexist. vector is little-endian float32 (see
