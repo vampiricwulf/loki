@@ -7381,6 +7381,7 @@ paths:
         People edit). Data: `PeopleUpdatedEvent`; `models` is empty for manual edits. Refetch
         people.
 
+        - `similar-sets-updated`: the group-similar task rebuilt the sets of near-identical images.
         - `duplicates-updated`: duplicate-candidate groups changed (the find-duplicates task, or a
         manual review action). Data: `DuplicatesUpdatedEvent`; counts are `0` for manual actions.
         Refetch duplicates.
@@ -13264,6 +13265,124 @@ paths:
           description: >-
             Saving the config failed. The body is `{"error": "..."}` but is sent with `Content-Type:
             text/plain`.
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/similar-sets:
+    get:
+      tags:
+        - Similar Images
+      operationId: listSimilarSets
+      summary: Every set of near-identical images.
+      description: >-
+        The sets the last `group-similar` job built. Each is a list of paths in the order they may
+        stand for the set: most pixels first, then the larger file, then the shorter path. Files
+        no longer in the library are left out, and so are sets with fewer than two files left.
+      x-access: read
+      responses:
+        '200':
+          description: The sets, with the settings of the run that built them.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  runAt:
+                    type: integer
+                    description: When the job last finished, in Unix seconds; 0 before the first run.
+                  threshold:
+                    type: number
+                    description: The similarity in percent that run used.
+                  sets:
+                    type: array
+                    items:
+                      type: array
+                      items:
+                        type: string
+                required:
+                  - runAt
+                  - threshold
+                  - sets
+        '405':
+          description: >-
+            Method other than GET. The body is `{"error": "..."}` but is sent with `Content-Type: text/plain`.
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: >-
+            Database error. The body is `{"error": "..."}` but is sent with `Content-Type: text/plain`.
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/similar-sets/near:
+    get:
+      tags:
+        - Similar Images
+      operationId: findSimilarImagesNear
+      summary: The images similar to one image.
+      description: >-
+        Looked up live, so it also finds images the `group-similar` job has not seen. Images only,
+        most similar first, at most 100. Empty for a file that is no image, has no visual
+        embedding, or that the scan saw nothing in (such as a transparent picture).
+      x-access: read
+      parameters:
+        - name: path
+          in: query
+          required: true
+          description: Media path (trimmed).
+          schema:
+            type: string
+        - name: threshold
+          in: query
+          required: false
+          description: Similarity floor in percent, 1 to 100.
+          schema:
+            type: number
+            default: 98
+      responses:
+        '200':
+          description: The similar images.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        path:
+                          type: string
+                        score:
+                          type: number
+                          description: Cosine similarity, 0 to 1.
+                      required:
+                        - path
+                        - score
+                required:
+                  - items
+        '400':
+          description: >-
+            `path` missing, or `threshold` not a percentage. The body is `{"error": "..."}` but is sent with `Content-Type: text/plain`.
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '405':
+          description: >-
+            Method other than GET. The body is `{"error": "..."}` but is sent with `Content-Type: text/plain`.
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: >-
+            Database or index error. The body is `{"error": "..."}` but is sent with `Content-Type: text/plain`.
           content:
             text/plain:
               schema:
@@ -19689,6 +19808,12 @@ tags:
 
 
       Most error bodies in this section are `{"error": "..."}` sent with `Content-Type: text/plain`.
+  - name: Similar Images
+    description: >-
+      Sets of near-identical images, so that a viewer can show one library item per picture. The
+      `group-similar` task rebuilds them all on every run. Each set is a star around one image; a
+      path is in at most one set. Nothing is merged, deleted or put up for review: for that, see
+      Duplicate Candidates.
   - name: Duplicate Candidates
     description: >-
       A *duplicate group* is a cluster of media whose visual embeddings are at least a threshold

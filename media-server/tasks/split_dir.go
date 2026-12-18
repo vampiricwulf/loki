@@ -510,6 +510,7 @@ var sidecarPathColumns = []struct{ Table, Column string }{
 	{"battle", "loser_path"},
 	{"duplicate_member", "media_path"},
 	{"duplicate_group", "anchor_path"},
+	{"similar_member", "media_path"},
 }
 
 // rootPathsOutsideMedia finds paths under dir that a sidecar table references

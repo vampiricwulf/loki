@@ -1399,6 +1399,8 @@ func RemoveItemsFromDBStream(ctx context.Context, db *sql.DB, paths []string, on
 				   AND NOT EXISTS (SELECT 1 FROM duplicate_member m WHERE m.group_id = duplicate_group.id AND m.media_path = duplicate_group.anchor_path AND m.excluded = 0)`, nil},
 			{"duplicate touched-group scratch reset", []string{"duplicate_member"},
 				`DELETE FROM _dup_touched`, nil},
+			{"similar sets", []string{"similar_member"},
+				`DELETE FROM similar_member WHERE media_path IN (%s)`, nil},
 			// Parent last, so the delete is legal even without deferral.
 			{"media items", []string{"media"},
 				`DELETE FROM media WHERE path IN (%s)`, &batchMediaRemoved},
@@ -2500,6 +2502,10 @@ func InitializeSchema(db *sql.DB) error {
 
 	// Duplicate-candidate review tables (see duplicates.go).
 	if err := initDuplicateSchema(db); err != nil {
+		return err
+	}
+	// Sets of near-identical images (see similar_sets.go).
+	if err := initSimilarSchema(db); err != nil {
 		return err
 	}
 

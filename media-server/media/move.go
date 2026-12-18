@@ -44,6 +44,7 @@ var movablePathColumns = []pathColumn{
 	{Table: "battle", Column: "loser_path", quoted: "loser_path"},
 	{Table: "duplicate_member", Column: "media_path", quoted: "media_path"},
 	{Table: "duplicate_group", Column: "anchor_path", quoted: "anchor_path"},
+	{Table: "similar_member", Column: "media_path", quoted: "media_path"},
 }
 
 // PathColumn is an exported view of one media-path reference, for callers
@@ -252,8 +253,14 @@ func MovePath(ctx context.Context, db *sql.DB, from, to string, opts MoveOptions
 		where, whereArgs := matchClause(pc.quoted, from, opts.Prefix)
 		set, setArgs := rewriteExpr(pc.quoted, from, to, opts.Prefix)
 		args := append(append([]any{}, setArgs...), whereArgs...)
+		update := "UPDATE"
+		if pc.Table == "similar_member" {
+			// Older desktop apps left rows here for files that are gone; the
+			// moved file takes the place of one at its new path.
+			update = "UPDATE OR REPLACE"
+		}
 		res, err := tx.ExecContext(ctx,
-			fmt.Sprintf("UPDATE %s SET %s = %s WHERE %s", pc.Table, pc.quoted, set, where),
+			fmt.Sprintf("%s %s SET %s = %s WHERE %s", update, pc.Table, pc.quoted, set, where),
 			args...,
 		)
 		if err != nil {

@@ -1,0 +1,117 @@
+package media
+
+import (
+	"context"
+	"database/sql"
+	"reflect"
+	"testing"
+
+	_ "modernc.org/sqlite"
+)
+
+func similarDB(t *testing.T, sets ...[]string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { db.Close() })
+	if err := InitializeSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	run := SimilarRun{Model: "m", Threshold: 98}
+	for _, s := range sets {
+		for _, p := range s {
+			if _, err := db.Exec(`INSERT INTO media (path) VALUES (?)`, p); err != nil {
+				t.Fatal(err)
+			}
+		}
+		run.Sets = append(run.Sets, s)
+	}
+	if err := ReplaceSimilarSets(context.Background(), db, run); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
+func setsOf(t *testing.T, db *sql.DB) [][]string {
+	t.Helper()
+	v, err := SimilarSets(context.Background(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v.Sets
+}
+
+func TestSimilarSetsPutTheSharpestFirst(t *testing.T) {
+	db := similarDB(t, []string{"unknown.png", "small.png", "long-name.png", "big-light.png", "big.png", "tall.png"})
+	for p, f := range map[string][3]int{
+		"small.png": {100, 100, 9000}, "long-name.png": {2000, 1000, 500}, "big.png": {2000, 1000, 500},
+		"big-light.png": {2000, 1000, 400}, "tall.png": {1000, 2100, 10},
+	} {
+		if _, err := db.Exec(`UPDATE media SET width=?, height=?, size=? WHERE path=?`, f[0], f[1], f[2], p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := [][]string{{"tall.png", "big.png", "long-name.png", "big-light.png", "small.png", "unknown.png"}}
+	if got := setsOf(t, db); !reflect.DeepEqual(got, want) {
+		t.Errorf("sets = %v, want %v", got, want)
+	}
+}
+
+func TestSimilarSetsFollowRemovalsAndMoves(t *testing.T) {
+	db := similarDB(t, []string{"a.png", "b.png"}, []string{"c.png", "d.png", "e.png"})
+	ctx := context.Background()
+	if _, err := RemoveItemsFromDB(ctx, db, []string{"a.png", "c.png"}); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM similar_member WHERE media_path IN ('a.png','c.png')`).Scan(&left); err != nil || left != 0 {
+		t.Errorf("%d rows left for removed files (%v)", left, err)
+	}
+	if _, err := MovePath(ctx, db, "d.png", "moved.png", MoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := setsOf(t, db), [][]string{{"e.png", "moved.png"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("sets = %v, want %v", got, want)
+	}
+	// The desktop app deletes the media row without touching this table.
+	if _, err := db.Exec(`DELETE FROM media WHERE path='e.png'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := setsOf(t, db); len(got) != 0 {
+		t.Errorf("sets = %v, want none", got)
+	}
+}
+
+func TestSimilarSetsBeforeTheFirstRun(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if err := InitializeSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	v, err := SimilarSets(context.Background(), db)
+	if err != nil || v.RunAt != 0 || v.Sets == nil || len(v.Sets) != 0 {
+		t.Errorf("view = %+v, %v", v, err)
+	}
+}
+
+// An older desktop app deletes a file and leaves its row here. A file moved to
+// that path takes the row over; the move must not fail on it.
+func TestMovePathOntoAStaleSimilarRow(t *testing.T) {
+	db := similarDB(t, []string{"a.png", "b.png"}, []string{"c.png", "d.png"})
+	if _, err := db.Exec(`DELETE FROM media WHERE path='c.png'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := MovePath(context.Background(), db, "a.png", "c.png", MoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := setsOf(t, db), [][]string{{"b.png", "c.png"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("sets = %v, want %v", got, want)
+	}
+}

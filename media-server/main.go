@@ -2442,6 +2442,7 @@ func main() {
 	RegisterVizRoutes(mux, deps)
 	RegisterFacesRoutes(mux, deps)
 	RegisterDuplicatesRoutes(mux, deps)
+	RegisterSimilarSetsRoutes(mux, deps)
 	RegisterSceneRoutes(mux, deps)
 	mux.HandleFunc("/open", renderer.ApplyMiddlewares(openPathHandler(), renderer.RoleAdmin))
 	mux.HandleFunc("/editor", renderer.ApplyMiddlewares(editorHandler(deps), renderer.RoleAdmin))

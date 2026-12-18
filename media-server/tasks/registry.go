@@ -86,6 +86,7 @@ func init() {
 	// Duplicates panel, where the user decides what to merge).
 	RegisterTaskIO("dedupe", "Deduplicate Exact Copies (Merge + Delete)", taskIO(CatLibrary, ins(filesIn(PortMedia, "items"))), dedupeOptions, dedupeTask)
 	RegisterTaskIO("find-duplicates", "Find Duplicate Candidates (Review Only)", taskIO(CatLibrary, ins(filesIn(PortMedia, "items"))), findDuplicatesOptions, findDuplicatesTask)
+	RegisterTaskIO("group-similar", "Group Similar Files", taskIO(CatLibrary, nil), groupSimilarOptions, groupSimilarTask)
 	RegisterTaskIO("merge-duplicates", "Merge All Duplicate Groups (Accept Review)", taskIO(CatLibrary, nil), mergeDuplicatesOptions, mergeDuplicatesTask)
 	RegisterTaskIO("ingest", "Ingest Media Files", TaskIO{Category: CatLibrary, Inputs: ins(ingestIn), Outputs: []Port{outMany(PortMedia, "items")}, Library: true}, ingestOptions, ingestTask)
 	RegisterTaskIO("lora-dataset", "Create LoRA Dataset", taskIO(CatFiles, ins(filesIn(PortMedia, "items")), outMany(PortImage, "images")), loraDatasetOptions, loraDatasetTask)
@@ -122,6 +123,7 @@ func init() {
 	// still writing, so it shares the embed bucket: never concurrent with an
 	// embedding run (or with itself), and never in the LLM inference cap.
 	RegisterHostResolver("find-duplicates", func(string) string { return HostBucketEmbed })
+	RegisterHostResolver("group-similar", func(string) string { return HostBucketEmbed })
 	// Bulk-accepting groups deletes files and rewrites the same rows the
 	// scan reads; keep it in the same bucket so the two never overlap.
 	RegisterHostResolver("merge-duplicates", func(string) string { return HostBucketEmbed })
