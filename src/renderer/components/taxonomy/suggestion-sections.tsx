@@ -98,7 +98,8 @@ export default function SuggestionSections({
   // In a namespace only its tags can finish the term.
   const tagsOnly = !!active.namespace;
   const liveTerm = active.word.toLowerCase();
-  const matchedCategories = tagsOnly
+  const { field } = active;
+  const matchedCategories = tagsOnly || field === 'orientation'
     ? []
     : categories
         .filter((c) => c.label.toLowerCase().includes(liveTerm))
@@ -107,10 +108,12 @@ export default function SuggestionSections({
   // Orientation — fixed values matched on the value itself or the
   // "orientation" keyword, so typing "land", "port", "sq", or "orien" all
   // surface the relevant rows. No data behind it, so nothing to debounce.
-  const matchedOrientations = tagsOnly
+  const matchedOrientations = tagsOnly || field === 'category'
     ? []
     : ORIENTATION_VALUES.filter(
-        (v) => v.startsWith(liveTerm) || 'orientation'.startsWith(liveTerm)
+        (v) =>
+          v.startsWith(liveTerm) ||
+          (!field && 'orientation'.startsWith(liveTerm))
       );
 
   // Ordered rows: what is drawn, and what the arrow keys move through.

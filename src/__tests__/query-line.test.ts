@@ -214,6 +214,11 @@ describe('termAt', () => {
     expect(at('path:D|')).toBeNull();
     expect(at('title:x|')).toBeNull();
   });
+  it('knows the values of in: and orientation:, from the first letter on', () => {
+    expect(at('foo -in:peo|')).toMatchObject({ start: 4, end: 11, word: 'peo', field: 'category', exclude: true });
+    expect(at('in:|')).toMatchObject({ word: '', field: 'category' });
+    expect(at('orientation:|')).toMatchObject({ word: '', field: 'orientation' });
+  });
   it('offers the unquoted words before it as one phrase', () => {
     expect(at('-comic very long ha|')?.phrases).toEqual([
       { start: 7, word: 'very long ha' },

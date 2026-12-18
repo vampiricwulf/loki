@@ -37,6 +37,8 @@ export interface TermAt {
   exclude?: boolean;
   any?: boolean;
   namespace?: string;
+  /** A value of in: or orientation:, not a tag. `word` can be empty. */
+  field?: 'category' | 'orientation';
   /** Finished with a $. */
   exact?: boolean;
   /**
@@ -441,7 +443,7 @@ export function lineText(query: Query): string {
 
 const MAX_PHRASE_WORDS = 4;
 
-/** The tag being typed at the caret, or null where a tag doesn't belong. */
+/** What is being typed at the caret, or null where nothing can finish it. */
 export function termAt(
   text: string,
   caret: number,
@@ -451,7 +453,9 @@ export function termAt(
   const index = tokens.findIndex((t) => t.start <= caret && caret <= t.end);
   if (index < 0) return null;
   const t = parseToken(tokens[index], ctx);
-  if (t.field || !t.value) return null;
+  const field =
+    t.field === 'category' || t.field === 'orientation' ? t.field : undefined;
+  if (!field && (t.field || !t.value)) return null;
   const phrases: TermAt['phrases'] = [];
   if (t.bare) {
     let word = t.value;
@@ -469,6 +473,7 @@ export function termAt(
     ...(t.exclude ? { exclude: true } : {}),
     ...(t.any ? { any: true } : {}),
     ...(t.namespace ? { namespace: t.namespace } : {}),
+    ...(field ? { field } : {}),
     ...(t.exact ? { exact: true } : {}),
     phrases,
   };

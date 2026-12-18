@@ -87,6 +87,10 @@ export function useLineSuggestions(
       setFound({ for: null, items: NONE });
       return undefined;
     }
+    if (active.field) {
+      setFound({ for: active, items: NONE });
+      return undefined;
+    }
     const inNamespace = (t: TagConcept) =>
       !active.namespace || t.category === active.namespace;
     // Several unquoted words may be the start of one tag ("long ha"), so each

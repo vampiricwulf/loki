@@ -169,6 +169,7 @@ export function clickTag(query: Query, label: string, mode: string): Query {
   const halfTyped =
     typed &&
     term &&
+    !typed.field &&
     !typed.exact &&
     !query.predicates.some((p) => predicateKey(p) === predicateKey(term));
   if (halfTyped) {

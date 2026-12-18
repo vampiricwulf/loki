@@ -145,6 +145,12 @@ describe('clicking a tag', () => {
     expect(click(query, 'b', 'AND')).toBe('smile dress$ b$');
   });
 
+  it('does not finish a category with a tag', () => {
+    const query = q('');
+    type(query, 'in:peo');
+    expect(click(query, 'b', 'AND')).toBe('in:peo b$');
+  });
+
   it('keeps the chips', () => {
     expect(clickTag(q('a$', chip), 'b', 'AND').predicates).toContainEqual(chip);
   });
@@ -176,6 +182,13 @@ describe('taking a suggestion', () => {
     type(plain, 'long ha smile');
     takeSuggestion(plain, tagItem('long hair'), 0);
     expect(shownLine(plain).text).toBe('long ha "long hair$" ');
+  });
+
+  it('finishes a category', () => {
+    const query = q('');
+    type(query, '~in:peo');
+    takeSuggestion(query, { type: 'category', value: 'People', exclude: false });
+    expect(shownLine(query).text).toBe('~in:people ');
   });
 
   it('does nothing when nothing is being typed there', () => {

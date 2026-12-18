@@ -294,6 +294,27 @@ it('a line with nothing to search for leaves a folder as it is', async () => {
   expect(input().value).toBe('');
 });
 
+it('lists only categories after in:, and only orientations after orientation:', async () => {
+  const { container } = await open();
+  const all = () =>
+    [...container.querySelectorAll('.suggestion-row')].map((r) =>
+      r.textContent?.replace(/\d.*$/, '')
+    );
+  await type('in:');
+  expect(all()).toEqual(['in:People', 'in:Suggested']);
+  await type('in:peo');
+  expect(all()).toEqual(['in:People']);
+  key('ArrowDown');
+  key('Enter');
+  expect(input().value).toBe('in:people ');
+  await type('orientation:');
+  expect(all()).toEqual([
+    'orientation:landscape',
+    'orientation:portrait',
+    'orientation:square',
+  ]);
+});
+
 it('waits for the tag list before running an exact tag', async () => {
   setLineContext(undefined, undefined);
   let release: (v: unknown) => void = () => undefined;
