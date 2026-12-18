@@ -325,14 +325,15 @@ export function widenPredicate(q: Query, key: string): Query {
 }
 
 // Searches saved before the search line combined their predicates left to right
-// with a per-predicate join. All-AND and all-OR carry over exactly; a mix such
-// as (a and b) or c has no line of its own and becomes the nearest one.
+// with a per-predicate join. All-AND, all-OR and (a or b) and c carry over
+// exactly; (a and b) or c has no line of its own and becomes the nearest one.
 export function upgradeQuery(q: Query): { query: Query; exact: boolean } {
   if (q.text !== undefined || !q.predicates.some((p) => p.join)) {
     return { query: q, exact: true };
   }
   // The first predicate's join has nothing to its left to combine with.
   const isOr = q.predicates.map((p, i) => i > 0 && p.join === 'OR');
+  const ors = isOr.filter(Boolean).length;
   const alternatives = new Set<number>();
   q.predicates.forEach((p, i) => {
     if (!isOr[i] || p.exclude || isSimilarityPredicate(p)) return;
@@ -348,10 +349,11 @@ export function upgradeQuery(q: Query): { query: Query; exact: boolean } {
         alternatives.has(i) ? { ...p, any: true } : p
       ),
     },
+    // Joined left to right, alternatives are only a group of their own when
+    // they come first.
     exact:
-      !isOr.includes(true) ||
-      (isOr.slice(1).every(Boolean) &&
-        alternatives.size === q.predicates.length),
+      ors === 0 ||
+      (isOr.slice(1, ors + 1).every(Boolean) && alternatives.size === ors + 1),
   };
 }
 
