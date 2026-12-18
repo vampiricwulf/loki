@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -311,6 +312,8 @@ type Queue struct {
 	flushStop chan struct{}
 	flushDone chan struct{}
 	closeOnce sync.Once
+	// heldDeletes are job rows to delete once saving is possible again.
+	heldDeletes []string
 }
 
 // NewQueue initializes and returns a new Queue.
@@ -397,8 +400,17 @@ func (q *Queue) createJobsTable() error {
 	return nil
 }
 
-// saveJobToDB saves a single job to the database
+// saveJobToDB saves a single job to the database, or leaves it to the flusher
+// while an exclusive job has the database locked.
 func (q *Queue) saveJobToDB(job *Job) error {
+	if q.savesHeldLocked() {
+		q.markDirtyLocked(job.ID)
+		return nil
+	}
+	return q.writeJobToDB(job)
+}
+
+func (q *Queue) writeJobToDB(job *Job) error {
 	if q.Db == nil {
 		return nil // No database connection
 	}
@@ -644,6 +656,10 @@ func (q *Queue) removeJobFromDB(jobID string) error {
 		return nil // No database connection
 	}
 
+	if q.savesHeldLocked() {
+		q.heldDeletes = append(q.heldDeletes, jobID)
+		return nil
+	}
 	_, err := q.Db.Exec("DELETE FROM jobs WHERE id = ?", jobID)
 	return err
 }
@@ -1230,7 +1246,9 @@ func (q *Queue) SetJobProgress(id string, done, total int) error {
 		job.lastProgressPersist = now
 		// Targeted UPDATE: a full saveJobToDB rewrites the whole row (including
 		// the stdout JSON blob) which is far too heavy per item.
-		if q.Db != nil {
+		if q.savesHeldLocked() {
+			q.markDirtyLocked(id)
+		} else if q.Db != nil {
 			if _, err := q.Db.Exec(`UPDATE jobs SET progress_done = ?, progress_total = ? WHERE id = ?`, done, total, id); err != nil {
 				log.Printf("Failed to persist job progress: %v", err)
 			}
@@ -1589,7 +1607,9 @@ func (q *Queue) ClearFinishedJobs() (int, error) {
 	q.JobOrder = kept
 	q.firstPending = 0 // indices shifted
 
-	if q.Db != nil {
+	if q.savesHeldLocked() {
+		q.heldDeletes = append(q.heldDeletes, jobsToRemove...)
+	} else if q.Db != nil {
 		if err := q.deleteJobsFromDB(jobsToRemove); err != nil {
 			log.Printf("Failed to remove finished jobs from database: %v", err)
 		}
@@ -1804,9 +1824,28 @@ func jobBuckets(job *Job) []string {
 	return out
 }
 
+// Exclusive is the bucket of a job that locks the database for long. It only
+// starts when nothing else runs and nothing starts beside it: the others'
+// writes would fail. Meanwhile the queue keeps its own saves in memory.
+const Exclusive = "exclusive"
+
+// savesHeldLocked reports whether an exclusive job is running. Must be called
+// with mu held.
+func (q *Queue) savesHeldLocked() bool { return q.RunningCounts[Exclusive] > 0 }
+
 // hasCapacityLocked reports whether EVERY bucket the job occupies has a free
 // slot. Must be called with mu held.
 func (q *Queue) hasCapacityLocked(job *Job) bool {
+	if q.savesHeldLocked() {
+		return false
+	}
+	if slices.Contains(job.Resources, Exclusive) {
+		for _, n := range q.RunningCounts {
+			if n > 0 {
+				return false
+			}
+		}
+	}
 	for _, b := range jobBuckets(job) {
 		if q.RunningCounts[b] >= q.getHostLimitLocked(b) {
 			return false
@@ -1826,8 +1865,20 @@ func (q *Queue) incRunningLocked(job *Job) {
 }
 
 func (q *Queue) decRunningLocked(job *Job) {
+	held := q.savesHeldLocked()
 	for _, b := range jobBuckets(job) {
 		q.RunningCounts[b]--
+	}
+	if held && !q.savesHeldLocked() {
+		// The runner claims one job per signal, and those of the jobs that
+		// had to wait are spent.
+		waiting := 0
+		for _, j := range q.Jobs {
+			if j.State == StatePending && waiting < cap(q.Signal) {
+				waiting++
+				q.signalLocked("")
+			}
+		}
 	}
 }
 

@@ -71,6 +71,18 @@ func (q *Queue) startFlusher() {
 func (q *Queue) flushDirty(force bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if q.savesHeldLocked() && !force {
+		return
+	}
+	if len(q.heldDeletes) > 0 {
+		if err := q.deleteJobsFromDB(q.heldDeletes); err != nil {
+			log.Printf("Failed to remove jobs from database: %v", err)
+			if force {
+				return // still locked, and so is the rest
+			}
+		}
+		q.heldDeletes = nil
+	}
 	now := time.Now()
 	for id := range q.dirty {
 		job, ok := q.Jobs[id]
@@ -82,9 +94,12 @@ func (q *Queue) flushDirty(force bool) {
 			now.Sub(q.lastSaved[id]) < largeJobFlushInterval {
 			continue
 		}
-		if err := q.saveJobToDB(job); err != nil {
+		if err := q.writeJobToDB(job); err != nil {
 			log.Printf("Failed to flush job %s to database: %v", id, err)
 			delete(q.dirty, id) // don't spin on a closed/broken DB
+			if q.savesHeldLocked() {
+				return // closing, and the rest would wait out the lock too
+			}
 		}
 	}
 }

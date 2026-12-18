@@ -161,6 +161,9 @@ func ResolveResources(command string, arguments []string, input string) []string
 			return nil
 		}
 		return []string{HostBucketLocalCompute}
+	case "search-indexes":
+		// Locks the database for minutes on a large library.
+		return []string{jobqueue.Exclusive}
 	case "faces-cluster":
 		// Clustering shares the faces bucket (its Host) and crunches vectors
 		// locally.

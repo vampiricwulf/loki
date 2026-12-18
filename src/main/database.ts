@@ -1,5 +1,6 @@
 import * as sqlite3 from 'sqlite3';
 import { logQuery } from './queryLog';
+import { ensureSearchIndexes } from './search-indexes';
 
 // High-resolution timer that works in Node and Electron without depending on
 // the DOM Performance global being typed.
@@ -482,5 +483,14 @@ export async function initDB(db: Database) {
       '[initDB] failed to create idx_mtc_tag_label (will retry next start):',
       e
     );
+  }
+
+  // Wrapped so that a lock held by the media server can't stop the library
+  // from opening: searches work without these, only slower, and the next
+  // start tries again.
+  try {
+    await ensureSearchIndexes(db);
+  } catch (e) {
+    console.warn('[initDB] search indexes not built (will retry next start):', e);
   }
 }

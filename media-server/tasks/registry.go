@@ -59,6 +59,7 @@ func init() {
 	RegisterTaskIO("wait", "Wait", taskIO(CatOther, nil), nil, waitFn)
 	RegisterTaskIO("remove", "Remove Media", TaskIO{Category: CatLibrary, Inputs: ins(filesIn(PortMedia, "items")), Library: true}, nil, removeFromDB)
 	RegisterTaskIO("cleanup", "Clean Up Missing Media", taskIO(CatLibrary, nil), cleanupOptions, cleanUpFn)
+	RegisterTaskIO("search-indexes", "Speed Up Searches", taskIO(CatLibrary, nil), nil, searchIndexesTask)
 	RegisterTaskIO("thumbnail-cleanup", "Clean Up Orphaned Thumbnails", taskIO(CatLibrary, nil), thumbnailCleanupOptions, thumbnailCleanupTask)
 	RegisterTaskIO("autotag", "Auto Tag (ONNX)", libraryIO(PortMedia), itemOpTaskOptions("autotag"), makeItemOpTaskFn("autotag"))
 	RegisterTaskIO("embed", "Visual Embedding (ONNX)", libraryIO(PortMedia), itemOpTaskOptions("embed"), makeItemOpTaskFn("embed"))

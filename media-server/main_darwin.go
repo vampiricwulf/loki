@@ -143,6 +143,9 @@ func switchDatabase(newDBPath string) error {
 	if err := ensureIndexes(newDB); err != nil {
 		log.Printf("warning: failed to ensure indexes on new database: %v", err)
 	}
+	if err := media.EnsureSearchIndexesAtStartup(newDB); err != nil {
+		log.Printf("warning: search indexes not built (will retry on next start): %v", err)
+	}
 
 	// Prepare a new queue backed by the new DB
 	newQueue := jobqueue.NewQueueWithDB(newDB)
@@ -240,6 +243,9 @@ func initDB() (*sql.DB, error) {
 	// Best-effort: ensure helpful indexes exist
 	if err := ensureIndexes(db); err != nil {
 		log.Printf("warning: failed to ensure indexes: %v", err)
+	}
+	if err := media.EnsureSearchIndexesAtStartup(db); err != nil {
+		log.Printf("warning: search indexes not built (will retry on next start): %v", err)
 	}
 
 	// Warm the random-sampler cache asynchronously so the first
