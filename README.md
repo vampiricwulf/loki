@@ -15,9 +15,11 @@ See **[FORK_CHANGES.md](FORK_CHANGES.md)** for the full guide: commit hashes, wh
 | Frames for every video type and AVIF | `.m4v`, `.avif` and other video files no longer fail Auto Tag, Embed and Faces |
 | Corrupt files are skipped | Undecodable files are skipped by Auto Tag, Embed and Faces instead of failing every run |
 | Date sort uses the file's modified time | A new `media.mtime` column, used by the viewer and server date sort, the File Info card and the Media Browser |
-| Workflow improvements | Every task has **run after** / **run next** sockets, an example Library Refresh workflow, and a Run a Workflow panel on the Home page |
+| Workflow improvements | Every task has **run after** / **run next** sockets, an example Library Refresh workflow, and a Run a Workflow panel on the Home page. Library Refresh also groups similar images and speeds up searches |
 | A typed search line | The viewer's search box takes a line with E-Hentai's operators (`"long hair" -comic ~cat$ ~dog$ people:anna`) and suggests tags while you type |
 | Faster library searches | First searches on a large library take a second or three instead of 7 to 44. Small libraries get this at start-up, large ones from a **Speed Up Searches** job |
+| Similar images as one item | The library lists near-identical images once, with a number on them, and a faded bar beside the open image shows the others. Up and Down move through them |
+| Changeable keyboard shortcuts | Click a shortcut in the viewer's settings to give it another key |
 | Tests leave your own logs alone | Running the server's tests no longer adds entries to the developer's own query log and workflow runs |
 
 ![Run a Workflow panel on the Home page](docs/fork/home-run-workflow.png)
