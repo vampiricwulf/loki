@@ -445,6 +445,10 @@ func isVisualPredicate(p Predicate) bool {
 // predicate chain is AND, mirroring BuildMediaQuery: a predicate's explicit
 // Join overrides mode, and empty-value predicates don't participate.
 func allAndPredicates(preds []Predicate, mode string) bool {
+	if mode == "LINE" {
+		// Similarity chips always narrow the search line as a whole.
+		return true
+	}
 	defaultJoin := "AND"
 	if mode == "OR" {
 		defaultJoin = "OR"

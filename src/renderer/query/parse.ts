@@ -76,6 +76,9 @@ export function parseQuery(input: string): Predicate[] {
 
 const TYPE_PREFIX: Record<PredicateType, string> = {
   tag: '#',
+  term: '',
+  tagword: 'tag:',
+  title: 'title:',
   category: 'in:',
   path: 'path:',
   description: 'description:',

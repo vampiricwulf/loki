@@ -21,10 +21,17 @@ type BlendNode struct {
 
 // Predicate mirrors src/renderer/query/types.ts Predicate.
 type Predicate struct {
-	Type    string `json:"type"` // tag|category|path|description|hash|similar|visual|clip
+	Type    string `json:"type"` // tag|term|tagword|title|category|path|description|hash|similar|visual|clip
 	Value   string `json:"value"`
 	Exclude bool   `json:"exclude"`
 	Join    string `json:"join"` // "AND" | "OR" | "" (empty falls back to mode)
+	// The search line (mode "LINE"). Any marks a ~term: at least one of them
+	// has to match. Namespace limits a tag/tagword to one category, in any
+	// case. Unresolved is a tag typed as exact that isn't spelled like any
+	// known label: it is looked up ignoring case and space/underscore.
+	Any        bool   `json:"any,omitempty"`
+	Namespace  string `json:"namespace,omitempty"`
+	Unresolved bool   `json:"unresolved,omitempty"`
 	// Blended search (similar/clip only): free text mixed into the image query
 	// and its share of the blend, 0..1 (0 = pure image, 1 = pure text). A nil
 	// TextWeight with Text set defaults to an even 0.5 blend. Legacy single-
@@ -87,7 +94,31 @@ var drivenColumns = "mtcw.media_path AS path, media.elo AS elo, media.height AS 
 func clauseFor(p Predicate, params *[]any) string {
 	like := "%" + p.Value + "%"
 	switch p.Type {
+	case "term", "tagword", "title":
+		var clause string
+		var args []any
+		switch p.Type {
+		case "term":
+			clause, args = media.TermSQL(p.Value, "media.path")
+		case "tagword":
+			clause, args = media.TagWordSQL(p.Value, p.Namespace, "media.path")
+		default:
+			clause, args = media.TitleSQL(p.Value, "media.path")
+		}
+		*params = append(*params, args...)
+		if p.Exclude {
+			return "(NOT " + clause + ")"
+		}
+		return clause
 	case "tag":
+		if p.Namespace != "" || p.Unresolved {
+			clause, args := media.TagExactSQL(p.Value, p.Namespace, "media.path")
+			*params = append(*params, args...)
+			if p.Exclude {
+				return "(NOT " + clause + ")"
+			}
+			return clause
+		}
 		*params = append(*params, p.Value)
 		if p.Exclude {
 			return "(NOT EXISTS (SELECT 1 FROM media_tag_by_category mtc WHERE mtc.media_path = media.path AND mtc.tag_label = ?))"
@@ -210,7 +241,11 @@ func clauseFor(p Predicate, params *[]any) string {
 	return ""
 }
 
-func isIncludeTag(p Predicate) bool { return p.Type == "tag" && !p.Exclude }
+// isIncludeTag: a predicate that names one label, so it can drive a query from
+// the tag index and supply its weight and timestamp columns.
+func isIncludeTag(p Predicate) bool {
+	return p.Type == "tag" && !p.Exclude && p.Namespace == "" && !p.Unresolved
+}
 func isIncludeCat(p Predicate) bool { return p.Type == "category" && !p.Exclude }
 
 // andJoin joins clauses for the conjunct "rest" of an intersection fast path.
@@ -252,10 +287,112 @@ func mediaScan(valid []Predicate, connectors []string) (string, []any) {
 	return selectClause + " WHERE " + expr, params
 }
 
+// lineClause is clauseFor with the search line's reading of the text filters:
+// the value is literal (no % or _ wildcards), and excluding one keeps the items
+// that have no such text (or no known size, for orientation) at all.
+func lineClause(p Predicate, params *[]any) string {
+	switch p.Type {
+	case "path", "description", "hash":
+		*params = append(*params, "%"+media.EscapeLike(p.Value)+"%")
+		clause := "COALESCE(media." + p.Type + " LIKE ? ESCAPE '\\', 0)"
+		if p.Exclude {
+			return "(NOT " + clause + ")"
+		}
+		return "(" + clause + ")"
+	case "orientation":
+		if p.Exclude {
+			p.Exclude = false
+			return "(NOT COALESCE(" + clauseFor(p, params) + ", 0))"
+		}
+	}
+	return clauseFor(p, params)
+}
+
+// buildLineQuery combines the predicates of a search line: every plain one,
+// none of the excluded ones, and at least one of those marked Any. Order and
+// Join don't matter. A plain exact tag drives the query from the tag index and
+// supplies the tag columns, exactly as an all-AND query does.
+func buildLineQuery(valid []Predicate) (string, []any) {
+	anyOf := []Predicate{}
+	rest := []Predicate{}
+	for _, p := range valid {
+		if p.Any && !p.Exclude {
+			anyOf = append(anyOf, p)
+		} else {
+			rest = append(rest, p)
+		}
+	}
+	if len(rest) == 0 {
+		allTags := true
+		for _, p := range anyOf {
+			allTags = allTags && isIncludeTag(p)
+		}
+		if allTags {
+			// "Any of these exact tags" is the union search.
+			union := make([]Predicate, len(anyOf))
+			for i, p := range anyOf {
+				union[i] = Predicate{Type: "tag", Value: p.Value, Join: "OR"}
+			}
+			sql, params := BuildMediaQuery(union, "OR")
+			if len(union) > 1 {
+				// One row per file, not one per tag it carries.
+				sql += " GROUP BY mtcw.media_path"
+			}
+			return sql, params
+		}
+	}
+
+	takeDriver := func(is func(Predicate) bool) (Predicate, bool) {
+		for i, p := range rest {
+			if is(p) {
+				rest = append(append([]Predicate{}, rest[:i]...), rest[i+1:]...)
+				return p, true
+			}
+		}
+		return Predicate{}, false
+	}
+	params := []any{}
+	conjuncts := []string{}
+	sql := "SELECT " + baseColumns + ", " + nullTagCols + " FROM media"
+	if p, ok := takeDriver(isIncludeTag); ok {
+		sql = "SELECT " + drivenColumns +
+			" FROM media_tag_by_category mtcw LEFT JOIN media ON media.path = mtcw.media_path"
+		params = append(params, p.Value)
+		conjuncts = append(conjuncts, "mtcw.tag_label = ?")
+	} else if p, ok := takeDriver(isIncludeCat); ok {
+		sql = "SELECT " + baseColumns + ", " + nullTagCols +
+			" FROM (SELECT DISTINCT media_path FROM media_tag_by_category WHERE category_label = ?) cat" +
+			" JOIN media ON media.path = cat.media_path"
+		params = append(params, p.Value)
+	}
+	for _, p := range rest {
+		conjuncts = append(conjuncts, lineClause(p, &params))
+	}
+	if len(anyOf) > 0 {
+		alts := make([]string, len(anyOf))
+		for i, p := range anyOf {
+			if isIncludeTag(p) {
+				// As a set rather than a lookup per file: nothing narrows the
+				// scan before this group runs.
+				params = append(params, p.Value)
+				alts[i] = "(media.path IN (SELECT media_path FROM media_tag_by_category WHERE tag_label = ?))"
+				continue
+			}
+			alts[i] = lineClause(p, &params)
+		}
+		conjuncts = append(conjuncts, "("+strings.Join(alts, " OR ")+")")
+	}
+	if len(conjuncts) > 0 {
+		sql += " WHERE " + strings.Join(conjuncts, " AND ")
+	}
+	return sql, params
+}
+
 // BuildMediaQuery returns SQL + params. Predicates combine LEFT-TO-RIGHT: the
 // first is the base, each subsequent predicate's Join connects it to the
 // running result. Homogeneous all-AND / all-OR get index-driven fast paths;
-// mixed operators fall back to a correct media scan. Mirror of query-sql.ts.
+// mixed operators fall back to a correct media scan. Mode "LINE" combines by
+// role instead, see buildLineQuery. Mirror of query-sql.ts.
 func BuildMediaQuery(predicates []Predicate, mode string) (string, []any) {
 	valid := []Predicate{}
 	for _, p := range predicates {
@@ -266,6 +403,9 @@ func BuildMediaQuery(predicates []Predicate, mode string) (string, []any) {
 
 	if len(valid) == 0 {
 		return "SELECT " + baseColumns + ", " + nullTagCols + " FROM media", []any{}
+	}
+	if mode == "LINE" {
+		return buildLineQuery(valid)
 	}
 
 	defaultJoin := "AND"

@@ -22,6 +22,9 @@ import './query-input.css';
 // QueryInput for the live (full-size) chips.
 export const TYPE_GLYPH: Record<Predicate['type'], string> = {
   tag: '#',
+  term: '',
+  tagword: 'tag:',
+  title: 'title:',
   category: 'in:',
   path: 'path:',
   description: 'description:',

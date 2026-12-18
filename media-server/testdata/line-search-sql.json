@@ -1,0 +1,438 @@
+[
+  {
+    "name": "term: word start in a tag, anywhere in a file name, never a folder",
+    "sql": "SELECT media.path, media.elo, media.height, media.width, NULL AS weight, NULL AS tag_label, NULL AS time_stamp, COALESCE(media.mtime, 0) AS created_at, media.battles AS battles FROM media WHERE ((media.path IN (SELECT media_path FROM media_tag_by_category WHERE media_path IS NOT NULL AND tag_label IN (SELECT label FROM tag WHERE replace(label, '_', ' ') LIKE ? ESCAPE '\\' AND (replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\')))) OR (replace(media.path, '_', ' ') LIKE ? ESCAPE '\\' AND substr(replace(media.path, '_', ' '), length(rtrim(media.path, replace(replace(media.path, '\\', ''), '/', ''))) + 1) LIKE ? ESCAPE '\\'))",
+    "params": [
+      "%berry%",
+      "berry%",
+      "% berry%",
+      "%-berry%",
+      "%(berry%",
+      "%[berry%",
+      "%/berry%",
+      "%:berry%",
+      "%.berry%",
+      "%,berry%",
+      "%berry%",
+      "%berry%"
+    ]
+  },
+  {
+    "name": "term: a word starts after a bracket",
+    "sql": "SELECT media.path, media.elo, media.height, media.width, NULL AS weight, NULL AS tag_label, NULL AS time_stamp, COALESCE(media.mtime, 0) AS created_at, media.battles AS battles FROM media WHERE ((media.path IN (SELECT media_path FROM media_tag_by_category WHERE media_path IS NOT NULL AND tag_label IN (SELECT label FROM tag WHERE replace(label, '_', ' ') LIKE ? ESCAPE '\\' AND (replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\')))) OR (replace(media.path, '_', ' ') LIKE ? ESCAPE '\\' AND substr(replace(media.path, '_', ' '), length(rtrim(media.path, replace(replace(media.path, '\\', ''), '/', ''))) + 1) LIKE ? ESCAPE '\\'))",
+    "params": [
+      "%nier%",
+      "nier%",
+      "% nier%",
+      "%-nier%",
+      "%(nier%",
+      "%[nier%",
+      "%/nier%",
+      "%:nier%",
+      "%.nier%",
+      "%,nier%",
+      "%nier%",
+      "%nier%"
+    ]
+  },
+  {
+    "name": "term: a word starts after a colon",
+    "sql": "SELECT media.path, media.elo, media.height, media.width, NULL AS weight, NULL AS tag_label, NULL AS time_stamp, COALESCE(media.mtime, 0) AS created_at, media.battles AS battles FROM media WHERE (media.path IN (SELECT media_path FROM media_tag_by_category WHERE media_path IS NOT NULL AND tag_label IN (SELECT label FROM tag WHERE replace(label, '_', ' ') LIKE ? ESCAPE '\\' AND (replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\'))))",
+    "params": [
+      "%auto%",
+      "auto%",
+      "% auto%",
+      "%-auto%",
+      "%(auto%",
+      "%[auto%",
+      "%/auto%",
+      "%:auto%",
+      "%.auto%",
+      "%,auto%"
+    ]
+  },
+  {
+    "name": "term: underscore matches a space",
+    "sql": "SELECT media.path, media.elo, media.height, media.width, NULL AS weight, NULL AS tag_label, NULL AS time_stamp, COALESCE(media.mtime, 0) AS created_at, media.battles AS battles FROM media WHERE ((media.path IN (SELECT media_path FROM media_tag_by_category WHERE media_path IS NOT NULL AND tag_label IN (SELECT label FROM tag WHERE replace(label, '_', ' ') LIKE ? ESCAPE '\\' AND (replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\')))) OR (replace(media.path, '_', ' ') LIKE ? ESCAPE '\\' AND substr(replace(media.path, '_', ' '), length(rtrim(media.path, replace(replace(media.path, '\\', ''), '/', ''))) + 1) LIKE ? ESCAPE '\\'))",
+    "params": [
+      "%long hair%",
+      "long hair%",
+      "% long hair%",
+      "%-long hair%",
+      "%(long hair%",
+      "%[long hair%",
+      "%/long hair%",
+      "%:long hair%",
+      "%.long hair%",
+      "%,long hair%",
+      "%long hair%",
+      "%long hair%"
+    ]
+  },
+  {
+    "name": "term: space matches an underscore",
+    "sql": "SELECT media.path, media.elo, media.height, media.width, NULL AS weight, NULL AS tag_label, NULL AS time_stamp, COALESCE(media.mtime, 0) AS created_at, media.battles AS battles FROM media WHERE ((media.path IN (SELECT media_path FROM media_tag_by_category WHERE media_path IS NOT NULL AND tag_label IN (SELECT label FROM tag WHERE replace(label, '_', ' ') LIKE ? ESCAPE '\\' AND (replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\')))) OR (replace(media.path, '_', ' ') LIKE ? ESCAPE '\\' AND substr(replace(media.path, '_', ' '), length(rtrim(media.path, replace(replace(media.path, '\\', ''), '/', ''))) + 1) LIKE ? ESCAPE '\\'))",
+    "params": [
+      "%long hair%",
+      "long hair%",
+      "% long hair%",
+      "%-long hair%",
+      "%(long hair%",
+      "%[long hair%",
+      "%/long hair%",
+      "%:long hair%",
+      "%.long hair%",
+      "%,long hair%",
+      "%long hair%",
+      "%long hair%"
+    ]
+  },
+  {
+    "name": "term: underscore is not a wildcard",
+    "sql": "SELECT media.path, media.elo, media.height, media.width, NULL AS weight, NULL AS tag_label, NULL AS time_stamp, COALESCE(media.mtime, 0) AS created_at, media.battles AS battles FROM media WHERE ((media.path IN (SELECT media_path FROM media_tag_by_category WHERE media_path IS NOT NULL AND tag_label IN (SELECT label FROM tag WHERE replace(label, '_', ' ') LIKE ? ESCAPE '\\' AND (replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\')))) OR (replace(media.path, '_', ' ') LIKE ? ESCAPE '\\' AND substr(replace(media.path, '_', ' '), length(rtrim(media.path, replace(replace(media.path, '\\', ''), '/', ''))) + 1) LIKE ? ESCAPE '\\'))",
+    "params": [
+      "%o o%",
+      "o o%",
+      "% o o%",
+      "%-o o%",
+      "%(o o%",
+      "%[o o%",
+      "%/o o%",
+      "%:o o%",
+      "%.o o%",
+      "%,o o%",
+      "%o o%",
+      "%o o%"
+    ]
+  },
+  {
+    "name": "term: percent is literal",
+    "sql": "SELECT media.path, media.elo, media.height, media.width, NULL AS weight, NULL AS tag_label, NULL AS time_stamp, COALESCE(media.mtime, 0) AS created_at, media.battles AS battles FROM media WHERE ((media.path IN (SELECT media_path FROM media_tag_by_category WHERE media_path IS NOT NULL AND tag_label IN (SELECT label FROM tag WHERE replace(label, '_', ' ') LIKE ? ESCAPE '\\' AND (replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\')))) OR (replace(media.path, '_', ' ') LIKE ? ESCAPE '\\' AND substr(replace(media.path, '_', ' '), length(rtrim(media.path, replace(replace(media.path, '\\', ''), '/', ''))) + 1) LIKE ? ESCAPE '\\'))",
+    "params": [
+      "%100\\%%",
+      "100\\%%",
+      "% 100\\%%",
+      "%-100\\%%",
+      "%(100\\%%",
+      "%[100\\%%",
+      "%/100\\%%",
+      "%:100\\%%",
+      "%.100\\%%",
+      "%,100\\%%",
+      "%100\\%%",
+      "%100\\%%"
+    ]
+  },
+  {
+    "name": "tagword: ignores file names",
+    "sql": "SELECT media.path, media.elo, media.height, media.width, NULL AS weight, NULL AS tag_label, NULL AS time_stamp, COALESCE(media.mtime, 0) AS created_at, media.battles AS battles FROM media WHERE (media.path IN (SELECT media_path FROM media_tag_by_category WHERE media_path IS NOT NULL AND tag_label IN (SELECT label FROM tag WHERE replace(label, '_', ' ') LIKE ? ESCAPE '\\' AND (replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\'))))",
+    "params": [
+      "%long%",
+      "long%",
+      "% long%",
+      "%-long%",
+      "%(long%",
+      "%[long%",
+      "%/long%",
+      "%:long%",
+      "%.long%",
+      "%,long%"
+    ]
+  },
+  {
+    "name": "tagword: namespace in any case",
+    "sql": "SELECT media.path, media.elo, media.height, media.width, NULL AS weight, NULL AS tag_label, NULL AS time_stamp, COALESCE(media.mtime, 0) AS created_at, media.battles AS battles FROM media WHERE (media.path IN (SELECT media_path FROM media_tag_by_category WHERE media_path IS NOT NULL AND tag_label IN (SELECT label FROM tag WHERE replace(label, '_', ' ') LIKE ? ESCAPE '\\' AND (replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\') AND category_label = ? COLLATE NOCASE)))",
+    "params": [
+      "%anna%",
+      "anna%",
+      "% anna%",
+      "%-anna%",
+      "%(anna%",
+      "%[anna%",
+      "%/anna%",
+      "%:anna%",
+      "%.anna%",
+      "%,anna%",
+      "people"
+    ]
+  },
+  {
+    "name": "tagword: no namespace covers every category",
+    "sql": "SELECT media.path, media.elo, media.height, media.width, NULL AS weight, NULL AS tag_label, NULL AS time_stamp, COALESCE(media.mtime, 0) AS created_at, media.battles AS battles FROM media WHERE (media.path IN (SELECT media_path FROM media_tag_by_category WHERE media_path IS NOT NULL AND tag_label IN (SELECT label FROM tag WHERE replace(label, '_', ' ') LIKE ? ESCAPE '\\' AND (replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\'))))",
+    "params": [
+      "%anna%",
+      "anna%",
+      "% anna%",
+      "%-anna%",
+      "%(anna%",
+      "%[anna%",
+      "%/anna%",
+      "%:anna%",
+      "%.anna%",
+      "%,anna%"
+    ]
+  },
+  {
+    "name": "title: file name only",
+    "sql": "SELECT media.path, media.elo, media.height, media.width, NULL AS weight, NULL AS tag_label, NULL AS time_stamp, COALESCE(media.mtime, 0) AS created_at, media.battles AS battles FROM media WHERE (replace(media.path, '_', ' ') LIKE ? ESCAPE '\\' AND substr(replace(media.path, '_', ' '), length(rtrim(media.path, replace(replace(media.path, '\\', ''), '/', ''))) + 1) LIKE ? ESCAPE '\\')",
+    "params": [
+      "%BERRY%",
+      "%BERRY%"
+    ]
+  },
+  {
+    "name": "exact: that label only",
+    "sql": "SELECT mtcw.media_path AS path, media.elo AS elo, media.height AS height, media.width AS width, mtcw.weight AS weight, mtcw.tag_label AS tag_label, mtcw.time_stamp AS time_stamp, COALESCE(media.mtime, CASE WHEN mtcw.created_at < 100000000000 THEN mtcw.created_at * 1000 ELSE mtcw.created_at END, 0) AS created_at, media.battles AS battles FROM media_tag_by_category mtcw LEFT JOIN media ON media.path = mtcw.media_path WHERE mtcw.tag_label = ?",
+    "params": [
+      "smile"
+    ]
+  },
+  {
+    "name": "exact: unresolved finds the label in another case",
+    "sql": "SELECT media.path, media.elo, media.height, media.width, NULL AS weight, NULL AS tag_label, NULL AS time_stamp, COALESCE(media.mtime, 0) AS created_at, media.battles AS battles FROM media WHERE (media.path IN (SELECT media_path FROM media_tag_by_category WHERE media_path IS NOT NULL AND tag_label IN (SELECT label FROM tag WHERE replace(label, '_', ' ') = ? COLLATE NOCASE AND (label = ? OR NOT EXISTS (SELECT 1 FROM tag WHERE label = ?)))))",
+    "params": [
+      "grin",
+      "grin",
+      "grin"
+    ]
+  },
+  {
+    "name": "exact: unresolved prefers the identical label",
+    "sql": "SELECT media.path, media.elo, media.height, media.width, NULL AS weight, NULL AS tag_label, NULL AS time_stamp, COALESCE(media.mtime, 0) AS created_at, media.battles AS battles FROM media WHERE (media.path IN (SELECT media_path FROM media_tag_by_category WHERE media_path IS NOT NULL AND tag_label IN (SELECT label FROM tag WHERE replace(label, '_', ' ') = ? COLLATE NOCASE AND (label = ? OR NOT EXISTS (SELECT 1 FROM tag WHERE label = ?)))))",
+    "params": [
+      "SMILE",
+      "SMILE",
+      "SMILE"
+    ]
+  },
+  {
+    "name": "exact: unresolved finds every look-alike",
+    "sql": "SELECT media.path, media.elo, media.height, media.width, NULL AS weight, NULL AS tag_label, NULL AS time_stamp, COALESCE(media.mtime, 0) AS created_at, media.battles AS battles FROM media WHERE (media.path IN (SELECT media_path FROM media_tag_by_category WHERE media_path IS NOT NULL AND tag_label IN (SELECT label FROM tag WHERE replace(label, '_', ' ') = ? COLLATE NOCASE AND (label = ? OR NOT EXISTS (SELECT 1 FROM tag WHERE label = ?)))))",
+    "params": [
+      "Smile",
+      "Smile",
+      "Smile"
+    ]
+  },
+  {
+    "name": "exact: namespace must match",
+    "sql": "SELECT media.path, media.elo, media.height, media.width, NULL AS weight, NULL AS tag_label, NULL AS time_stamp, COALESCE(media.mtime, 0) AS created_at, media.battles AS battles FROM media WHERE (media.path IN (SELECT media_path FROM media_tag_by_category WHERE media_path IS NOT NULL AND tag_label IN (SELECT label FROM tag WHERE replace(label, '_', ' ') = ? COLLATE NOCASE AND category_label = ? COLLATE NOCASE AND (label = ? OR NOT EXISTS (SELECT 1 FROM tag WHERE label = ? AND category_label = ? COLLATE NOCASE)))))",
+    "params": [
+      "Anna Lee",
+      "suggested",
+      "Anna Lee",
+      "Anna Lee",
+      "suggested"
+    ]
+  },
+  {
+    "name": "exact: with its namespace",
+    "sql": "SELECT media.path, media.elo, media.height, media.width, NULL AS weight, NULL AS tag_label, NULL AS time_stamp, COALESCE(media.mtime, 0) AS created_at, media.battles AS battles FROM media WHERE (media.path IN (SELECT media_path FROM media_tag_by_category WHERE media_path IS NOT NULL AND tag_label IN (SELECT label FROM tag WHERE replace(label, '_', ' ') = ? COLLATE NOCASE AND category_label = ? COLLATE NOCASE AND (label = ? OR NOT EXISTS (SELECT 1 FROM tag WHERE label = ? AND category_label = ? COLLATE NOCASE)))))",
+    "params": [
+      "Anna Lee",
+      "PEOPLE",
+      "Anna Lee",
+      "Anna Lee",
+      "PEOPLE"
+    ]
+  },
+  {
+    "name": "two plain terms both apply, join ignored",
+    "sql": "SELECT media.path, media.elo, media.height, media.width, NULL AS weight, NULL AS tag_label, NULL AS time_stamp, COALESCE(media.mtime, 0) AS created_at, media.battles AS battles FROM media WHERE ((media.path IN (SELECT media_path FROM media_tag_by_category WHERE media_path IS NOT NULL AND tag_label IN (SELECT label FROM tag WHERE replace(label, '_', ' ') LIKE ? ESCAPE '\\' AND (replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\')))) OR (replace(media.path, '_', ' ') LIKE ? ESCAPE '\\' AND substr(replace(media.path, '_', ' '), length(rtrim(media.path, replace(replace(media.path, '\\', ''), '/', ''))) + 1) LIKE ? ESCAPE '\\')) AND ((media.path IN (SELECT media_path FROM media_tag_by_category WHERE media_path IS NOT NULL AND tag_label IN (SELECT label FROM tag WHERE replace(label, '_', ' ') LIKE ? ESCAPE '\\' AND (replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\')))) OR (replace(media.path, '_', ' ') LIKE ? ESCAPE '\\' AND substr(replace(media.path, '_', ' '), length(rtrim(media.path, replace(replace(media.path, '\\', ''), '/', ''))) + 1) LIKE ? ESCAPE '\\'))",
+    "params": [
+      "%long hair%",
+      "long hair%",
+      "% long hair%",
+      "%-long hair%",
+      "%(long hair%",
+      "%[long hair%",
+      "%/long hair%",
+      "%:long hair%",
+      "%.long hair%",
+      "%,long hair%",
+      "%long hair%",
+      "%long hair%",
+      "%smile%",
+      "smile%",
+      "% smile%",
+      "%-smile%",
+      "%(smile%",
+      "%[smile%",
+      "%/smile%",
+      "%:smile%",
+      "%.smile%",
+      "%,smile%",
+      "%smile%",
+      "%smile%"
+    ]
+  },
+  {
+    "name": "plain plus an any group",
+    "sql": "SELECT mtcw.media_path AS path, media.elo AS elo, media.height AS height, media.width AS width, mtcw.weight AS weight, mtcw.tag_label AS tag_label, mtcw.time_stamp AS time_stamp, COALESCE(media.mtime, CASE WHEN mtcw.created_at < 100000000000 THEN mtcw.created_at * 1000 ELSE mtcw.created_at END, 0) AS created_at, media.battles AS battles FROM media_tag_by_category mtcw LEFT JOIN media ON media.path = mtcw.media_path WHERE mtcw.tag_label = ? AND (((media.path IN (SELECT media_path FROM media_tag_by_category WHERE media_path IS NOT NULL AND tag_label IN (SELECT label FROM tag WHERE replace(label, '_', ' ') LIKE ? ESCAPE '\\' AND (replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\')))) OR (replace(media.path, '_', ' ') LIKE ? ESCAPE '\\' AND substr(replace(media.path, '_', ' '), length(rtrim(media.path, replace(replace(media.path, '\\', ''), '/', ''))) + 1) LIKE ? ESCAPE '\\')) OR (media.path IN (SELECT media_path FROM media_tag_by_category WHERE tag_label = ?)))",
+    "params": [
+      "smile",
+      "%berry%",
+      "berry%",
+      "% berry%",
+      "%-berry%",
+      "%(berry%",
+      "%[berry%",
+      "%/berry%",
+      "%:berry%",
+      "%.berry%",
+      "%,berry%",
+      "%berry%",
+      "%berry%",
+      "o_o"
+    ]
+  },
+  {
+    "name": "any group order does not matter",
+    "sql": "SELECT mtcw.media_path AS path, media.elo AS elo, media.height AS height, media.width AS width, mtcw.weight AS weight, mtcw.tag_label AS tag_label, mtcw.time_stamp AS time_stamp, COALESCE(media.mtime, CASE WHEN mtcw.created_at < 100000000000 THEN mtcw.created_at * 1000 ELSE mtcw.created_at END, 0) AS created_at, media.battles AS battles FROM media_tag_by_category mtcw LEFT JOIN media ON media.path = mtcw.media_path WHERE mtcw.tag_label = ? AND (((media.path IN (SELECT media_path FROM media_tag_by_category WHERE media_path IS NOT NULL AND tag_label IN (SELECT label FROM tag WHERE replace(label, '_', ' ') LIKE ? ESCAPE '\\' AND (replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\')))) OR (replace(media.path, '_', ' ') LIKE ? ESCAPE '\\' AND substr(replace(media.path, '_', ' '), length(rtrim(media.path, replace(replace(media.path, '\\', ''), '/', ''))) + 1) LIKE ? ESCAPE '\\')) OR (media.path IN (SELECT media_path FROM media_tag_by_category WHERE tag_label = ?)))",
+    "params": [
+      "smile",
+      "%berry%",
+      "berry%",
+      "% berry%",
+      "%-berry%",
+      "%(berry%",
+      "%[berry%",
+      "%/berry%",
+      "%:berry%",
+      "%.berry%",
+      "%,berry%",
+      "%berry%",
+      "%berry%",
+      "o_o"
+    ]
+  },
+  {
+    "name": "only an any group of exact tags",
+    "sql": "SELECT mtcw.media_path AS path, media.elo AS elo, media.height AS height, media.width AS width, mtcw.weight AS weight, mtcw.tag_label AS tag_label, mtcw.time_stamp AS time_stamp, COALESCE(media.mtime, CASE WHEN mtcw.created_at < 100000000000 THEN mtcw.created_at * 1000 ELSE mtcw.created_at END, 0) AS created_at, media.battles AS battles FROM media_tag_by_category mtcw LEFT JOIN media ON media.path = mtcw.media_path WHERE mtcw.tag_label IN (?, ?) GROUP BY mtcw.media_path",
+    "params": [
+      "red",
+      "oxo"
+    ]
+  },
+  {
+    "name": "a file with several of the any tags is listed once",
+    "sql": "SELECT mtcw.media_path AS path, media.elo AS elo, media.height AS height, media.width AS width, mtcw.weight AS weight, mtcw.tag_label AS tag_label, mtcw.time_stamp AS time_stamp, COALESCE(media.mtime, CASE WHEN mtcw.created_at < 100000000000 THEN mtcw.created_at * 1000 ELSE mtcw.created_at END, 0) AS created_at, media.battles AS battles FROM media_tag_by_category mtcw LEFT JOIN media ON media.path = mtcw.media_path WHERE mtcw.tag_label IN (?, ?) GROUP BY mtcw.media_path",
+    "params": [
+      "smile",
+      "o_o"
+    ]
+  },
+  {
+    "name": "a lone any term is required",
+    "sql": "SELECT media.path, media.elo, media.height, media.width, NULL AS weight, NULL AS tag_label, NULL AS time_stamp, COALESCE(media.mtime, 0) AS created_at, media.battles AS battles FROM media WHERE (((media.path IN (SELECT media_path FROM media_tag_by_category WHERE media_path IS NOT NULL AND tag_label IN (SELECT label FROM tag WHERE replace(label, '_', ' ') LIKE ? ESCAPE '\\' AND (replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\')))) OR (replace(media.path, '_', ' ') LIKE ? ESCAPE '\\' AND substr(replace(media.path, '_', ' '), length(rtrim(media.path, replace(replace(media.path, '\\', ''), '/', ''))) + 1) LIKE ? ESCAPE '\\')))",
+    "params": [
+      "%nier%",
+      "nier%",
+      "% nier%",
+      "%-nier%",
+      "%(nier%",
+      "%[nier%",
+      "%/nier%",
+      "%:nier%",
+      "%.nier%",
+      "%,nier%",
+      "%nier%",
+      "%nier%"
+    ]
+  },
+  {
+    "name": "exclusion covers the tag and the file name",
+    "sql": "SELECT media.path, media.elo, media.height, media.width, NULL AS weight, NULL AS tag_label, NULL AS time_stamp, COALESCE(media.mtime, 0) AS created_at, media.battles AS battles FROM media WHERE (NOT ((media.path IN (SELECT media_path FROM media_tag_by_category WHERE media_path IS NOT NULL AND tag_label IN (SELECT label FROM tag WHERE replace(label, '_', ' ') LIKE ? ESCAPE '\\' AND (replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\')))) OR (replace(media.path, '_', ' ') LIKE ? ESCAPE '\\' AND substr(replace(media.path, '_', ' '), length(rtrim(media.path, replace(replace(media.path, '\\', ''), '/', ''))) + 1) LIKE ? ESCAPE '\\'))) AND (COALESCE(media.path LIKE ? ESCAPE '\\', 0))",
+    "params": [
+      "%berry%",
+      "berry%",
+      "% berry%",
+      "%-berry%",
+      "%(berry%",
+      "%[berry%",
+      "%/berry%",
+      "%:berry%",
+      "%.berry%",
+      "%,berry%",
+      "%berry%",
+      "%berry%",
+      "%D:\\\\%"
+    ]
+  },
+  {
+    "name": "only an exclusion",
+    "sql": "SELECT media.path, media.elo, media.height, media.width, NULL AS weight, NULL AS tag_label, NULL AS time_stamp, COALESCE(media.mtime, 0) AS created_at, media.battles AS battles FROM media WHERE (NOT (media.path IN (SELECT media_path FROM media_tag_by_category WHERE media_path IS NOT NULL AND tag_label IN (SELECT label FROM tag WHERE replace(label, '_', ' ') LIKE ? ESCAPE '\\' AND (replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\')))))",
+    "params": [
+      "%smile%",
+      "smile%",
+      "% smile%",
+      "%-smile%",
+      "%(smile%",
+      "%[smile%",
+      "%/smile%",
+      "%:smile%",
+      "%.smile%",
+      "%,smile%"
+    ]
+  },
+  {
+    "name": "any plus exclude is an exclusion",
+    "sql": "SELECT mtcw.media_path AS path, media.elo AS elo, media.height AS height, media.width AS width, mtcw.weight AS weight, mtcw.tag_label AS tag_label, mtcw.time_stamp AS time_stamp, COALESCE(media.mtime, CASE WHEN mtcw.created_at < 100000000000 THEN mtcw.created_at * 1000 ELSE mtcw.created_at END, 0) AS created_at, media.battles AS battles FROM media_tag_by_category mtcw LEFT JOIN media ON media.path = mtcw.media_path WHERE mtcw.tag_label = ? AND (NOT ((media.path IN (SELECT media_path FROM media_tag_by_category WHERE media_path IS NOT NULL AND tag_label IN (SELECT label FROM tag WHERE replace(label, '_', ' ') LIKE ? ESCAPE '\\' AND (replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\')))) OR (replace(media.path, '_', ' ') LIKE ? ESCAPE '\\' AND substr(replace(media.path, '_', ' '), length(rtrim(media.path, replace(replace(media.path, '\\', ''), '/', ''))) + 1) LIKE ? ESCAPE '\\')))",
+    "params": [
+      "smile",
+      "%berry%",
+      "berry%",
+      "% berry%",
+      "%-berry%",
+      "%(berry%",
+      "%[berry%",
+      "%/berry%",
+      "%:berry%",
+      "%.berry%",
+      "%,berry%",
+      "%berry%",
+      "%berry%"
+    ]
+  },
+  {
+    "name": "excluding a description keeps files without one",
+    "sql": "SELECT mtcw.media_path AS path, media.elo AS elo, media.height AS height, media.width AS width, mtcw.weight AS weight, mtcw.tag_label AS tag_label, mtcw.time_stamp AS time_stamp, COALESCE(media.mtime, CASE WHEN mtcw.created_at < 100000000000 THEN mtcw.created_at * 1000 ELSE mtcw.created_at END, 0) AS created_at, media.battles AS battles FROM media_tag_by_category mtcw LEFT JOIN media ON media.path = mtcw.media_path WHERE mtcw.tag_label = ? AND (NOT COALESCE(media.description LIKE ? ESCAPE '\\', 0))",
+    "params": [
+      "smile",
+      "%red%"
+    ]
+  },
+  {
+    "name": "path: percent and underscore are literal",
+    "sql": "SELECT media.path, media.elo, media.height, media.width, NULL AS weight, NULL AS tag_label, NULL AS time_stamp, COALESCE(media.mtime, 0) AS created_at, media.battles AS battles FROM media WHERE (COALESCE(media.path LIKE ? ESCAPE '\\', 0))",
+    "params": [
+      "%\\%%"
+    ]
+  },
+  {
+    "name": "excluding an orientation keeps files of unknown size",
+    "sql": "SELECT mtcw.media_path AS path, media.elo AS elo, media.height AS height, media.width AS width, mtcw.weight AS weight, mtcw.tag_label AS tag_label, mtcw.time_stamp AS time_stamp, COALESCE(media.mtime, CASE WHEN mtcw.created_at < 100000000000 THEN mtcw.created_at * 1000 ELSE mtcw.created_at END, 0) AS created_at, media.battles AS battles FROM media_tag_by_category mtcw LEFT JOIN media ON media.path = mtcw.media_path WHERE mtcw.tag_label = ? AND (NOT COALESCE((media.width > 0 AND media.height > 0 AND media.width > media.height), 0))",
+    "params": [
+      "smile"
+    ]
+  },
+  {
+    "name": "category drives, terms narrow",
+    "sql": "SELECT media.path, media.elo, media.height, media.width, NULL AS weight, NULL AS tag_label, NULL AS time_stamp, COALESCE(media.mtime, 0) AS created_at, media.battles AS battles FROM (SELECT DISTINCT media_path FROM media_tag_by_category WHERE category_label = ?) cat JOIN media ON media.path = cat.media_path WHERE ((media.path IN (SELECT media_path FROM media_tag_by_category WHERE media_path IS NOT NULL AND tag_label IN (SELECT label FROM tag WHERE replace(label, '_', ' ') LIKE ? ESCAPE '\\' AND (replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\' OR replace(label, '_', ' ') LIKE ? ESCAPE '\\')))) OR (replace(media.path, '_', ' ') LIKE ? ESCAPE '\\' AND substr(replace(media.path, '_', ' '), length(rtrim(media.path, replace(replace(media.path, '\\', ''), '/', ''))) + 1) LIKE ? ESCAPE '\\'))",
+    "params": [
+      "People",
+      "%oxo%",
+      "oxo%",
+      "% oxo%",
+      "%-oxo%",
+      "%(oxo%",
+      "%[oxo%",
+      "%/oxo%",
+      "%:oxo%",
+      "%.oxo%",
+      "%,oxo%",
+      "%oxo%",
+      "%oxo%"
+    ]
+  }
+]

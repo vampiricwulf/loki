@@ -1,7 +1,14 @@
 // src/main/query-sql.ts
 import type { Predicate } from '../renderer/query/types';
+import {
+  escapeLike,
+  tagExactSQL,
+  tagWordSQL,
+  termSQL,
+  titleSQL,
+} from './line-sql';
 
-export type FilteringMode = 'AND' | 'OR' | 'EXCLUSIVE';
+export type FilteringMode = 'AND' | 'OR' | 'EXCLUSIVE' | 'LINE';
 
 // Columns returned for the library list. NOTE: `media.description` is
 // intentionally NOT selected — it's a large text column the list view doesn't
@@ -43,7 +50,21 @@ const DRIVEN_TAG_COLUMNS =
 function clauseFor(p: Predicate, params: string[]): string {
   const like = `%${p.value}%`;
   switch (p.type) {
+    case 'term':
+    case 'tagword':
+    case 'title': {
+      let clause: string;
+      if (p.type === 'term') clause = termSQL(p.value, params);
+      else if (p.type === 'tagword')
+        clause = tagWordSQL(p.value, p.namespace, params);
+      else clause = titleSQL(p.value, params);
+      return p.exclude ? `(NOT ${clause})` : clause;
+    }
     case 'tag':
+      if (p.namespace || p.unresolved) {
+        const clause = tagExactSQL(p.value, p.namespace, params);
+        return p.exclude ? `(NOT ${clause})` : clause;
+      }
       params.push(p.value);
       return p.exclude
         ? '(NOT EXISTS (SELECT 1 FROM media_tag_by_category mtc WHERE mtc.media_path = media.path AND mtc.tag_label = ?))'
@@ -148,8 +169,7 @@ function andJoin(preds: Predicate[], params: string[]): string {
 // include-tag (if any). Used for mixed AND/OR and exclude/non-tag-only queries.
 function mediaScan(
   valid: Predicate[],
-  connectors: ('AND' | 'OR')[],
-  isIncludeTag: (p: Predicate) => boolean
+  connectors: ('AND' | 'OR')[]
 ): { sql: string; params: string[] } {
   const primaryTag = valid.find(isIncludeTag)?.value;
   const params: string[] = [];
@@ -172,6 +192,76 @@ function mediaScan(
   return { sql: `${select} WHERE ${expr}`, params };
 }
 
+// A predicate that names one label, so it can drive a query from the tag index
+// and supply its weight and timestamp columns.
+const isIncludeTag = (p: Predicate) =>
+  p.type === 'tag' && !p.exclude && !p.namespace && !p.unresolved;
+const isIncludeCat = (p: Predicate) => p.type === 'category' && !p.exclude;
+
+// clauseFor with the search line's reading of the text filters: the value is
+// literal (no % or _ wildcards), and excluding one keeps the items that have no
+// such text, or for orientation no known size, at all.
+function lineClause(p: Predicate, params: string[]): string {
+  if (p.type === 'path' || p.type === 'description' || p.type === 'hash') {
+    params.push(`%${escapeLike(p.value)}%`);
+    const clause = `COALESCE(media.${p.type} LIKE ? ESCAPE '\\', 0)`;
+    return p.exclude ? `(NOT ${clause})` : `(${clause})`;
+  }
+  if (p.type === 'orientation' && p.exclude)
+    return `(NOT COALESCE(${clauseFor({ ...p, exclude: false }, params)}, 0))`;
+  return clauseFor(p, params);
+}
+
+// The predicates of a search line: every plain one, none of the excluded ones,
+// and at least one of those marked `any`. Order and join don't matter. Mirror
+// of buildLineQuery in media-server/media_query.go.
+function buildLineQuery(valid: Predicate[]): { sql: string; params: string[] } {
+  const anyOf = valid.filter((p) => p.any && !p.exclude);
+  const rest = valid.filter((p) => !p.any || p.exclude);
+  if (rest.length === 0 && anyOf.every(isIncludeTag)) {
+    // "Any of these exact tags" is the union search.
+    const union = buildMediaQuery(
+      anyOf.map((p) => ({ type: 'tag', value: p.value, exclude: false, join: 'OR' })),
+      'OR'
+    );
+    // One row per file, not one per tag it carries.
+    if (anyOf.length > 1) union.sql += ' GROUP BY mtcw.media_path';
+    return union;
+  }
+
+  const params: string[] = [];
+  const conjuncts: string[] = [];
+  let sql = `SELECT ${BASE_COLUMNS}, ${NULL_TAG_COLS} FROM media`;
+  const driver = rest.find(isIncludeTag) ?? rest.find(isIncludeCat);
+  if (driver) params.push(driver.value);
+  if (driver?.type === 'tag') {
+    sql =
+      `SELECT ${DRIVEN_TAG_COLUMNS} FROM media_tag_by_category mtcw ` +
+      `LEFT JOIN media ON media.path = mtcw.media_path`;
+    conjuncts.push('mtcw.tag_label = ?');
+  } else if (driver) {
+    sql =
+      `SELECT ${BASE_COLUMNS}, ${NULL_TAG_COLS} ` +
+      `FROM (SELECT DISTINCT media_path FROM media_tag_by_category ` +
+      `WHERE category_label = ?) cat JOIN media ON media.path = cat.media_path`;
+  }
+  rest
+    .filter((p) => p !== driver)
+    .forEach((p) => conjuncts.push(lineClause(p, params)));
+  if (anyOf.length > 0) {
+    const alts = anyOf.map((p) => {
+      if (!isIncludeTag(p)) return lineClause(p, params);
+      // As a set rather than a lookup per file: nothing narrows the scan
+      // before this group runs.
+      params.push(p.value);
+      return '(media.path IN (SELECT media_path FROM media_tag_by_category WHERE tag_label = ?))';
+    });
+    conjuncts.push(`(${alts.join(' OR ')})`);
+  }
+  if (conjuncts.length > 0) sql += ` WHERE ${conjuncts.join(' AND ')}`;
+  return { sql, params };
+}
+
 export function buildMediaQuery(
   predicates: Predicate[],
   mode: FilteringMode
@@ -185,10 +275,10 @@ export function buildMediaQuery(
     };
   }
 
+  if (mode === 'LINE') return buildLineQuery(valid);
+
   const defaultJoin: 'AND' | 'OR' = mode === 'OR' ? 'OR' : 'AND';
   const joinOf = (p: Predicate): 'AND' | 'OR' => p.join ?? defaultJoin;
-  const isIncludeTag = (p: Predicate) => p.type === 'tag' && !p.exclude;
-  const isIncludeCat = (p: Predicate) => p.type === 'category' && !p.exclude;
 
   // Predicates combine LEFT-TO-RIGHT: the first predicate is the base and each
   // subsequent predicate's join is the operator connecting it to the running
@@ -258,9 +348,9 @@ export function buildMediaQuery(
       };
     }
     // No drivable tag/category (paths/hash/excludes only) → AND media scan.
-    return mediaScan(valid, connectors, isIncludeTag);
+    return mediaScan(valid, connectors);
   }
 
   // ---- Mixed AND/OR operators → correct left-to-right media scan ----
-  return mediaScan(valid, connectors, isIncludeTag);
+  return mediaScan(valid, connectors);
 }

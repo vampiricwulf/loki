@@ -5,6 +5,9 @@
 
 export type PredicateType =
   | 'tag'
+  | 'term'
+  | 'tagword'
+  | 'title'
   | 'category'
   | 'path'
   | 'description'
@@ -34,6 +37,10 @@ export interface BlendNode {
 export interface Predicate {
   type: PredicateType;
   // Exact value for 'tag'/'category'; substring for 'path'/'description'/'hash'.
+  // 'term' = a plain word of the search line: a word start in any tag, or
+  //   anywhere in the file name.
+  // 'tagword' = the same, tags only (optionally one `namespace`).
+  // 'title' = anywhere in the file name, folders not included.
   // 'similar' = a media path (find visually similar media via embedding backend).
   // 'visual' = free text query (text→image search via embedding backend).
   // 'clip' = a captured screen region as a PNG data URL (image→image search
@@ -55,6 +62,14 @@ export interface Predicate {
   exclude: boolean;
   // Faceted combine bucket; undefined falls back to the global mode.
   join?: 'AND' | 'OR';
+  // Search line only (query mode LINE). `any` marks a ~term: at least one of
+  // them has to match. `namespace` limits a tag/tagword to one category, in
+  // any case. `unresolved` is a tag typed as exact that isn't spelled like any
+  // known label: looked up ignoring case and space/underscore, and never
+  // treated as an active tag.
+  any?: boolean;
+  namespace?: string;
+  unresolved?: boolean;
   // Blended search ('similar'/'clip' only): free text mixed into the image
   // query. The server combines the image and text embeddings into one query
   // vector, so both live in the same SigLIP 2 space. Absent = pure image.

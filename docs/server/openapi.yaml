@@ -1642,21 +1642,34 @@ components:
           enum:
             - AND
             - OR
+            - LINE
           default: AND
           description: >-
-            Connector for predicates without their own `join`. Anything other than exactly `OR`
-            means `AND`.
+            Connector for predicates without their own `join`. `LINE` is the viewer's search line:
+            every plain predicate has to match, no excluded one may, and at least one of those
+            marked `any` has to; order and `join` don't matter, and `path`, `description` and `hash`
+            values are literal. Anything else means `AND`.
         predicates:
           type: array
           items:
             $ref: '#/components/schemas/MediaQueryPredicate'
-          description: Evaluated left to right. Missing or empty returns the whole library.
+          description: >-
+            Evaluated left to right (except in mode `LINE`). Missing or empty returns the whole
+            library.
     MediaQueryPredicate:
       type: object
       description: >
         One filter or ranking term. `value` semantics by `type`:
 
         - `tag`: exact tag label; the item has that tag.
+
+        - `term`: a word of the search line. The item has a tag with a word starting with the value
+        (in any category), or its file name contains the value anywhere. Spaces and underscores are
+        the same; `%` and `*` are literal.
+
+        - `tagword`: as `term`, but tags only; `namespace` limits it to one category.
+
+        - `title`: the file name, extension included and folders not, contains the value.
 
         - `category`: exact category label; the item has any tag in that category.
 
@@ -1696,6 +1709,9 @@ components:
           type: string
           enum:
             - tag
+            - term
+            - tagword
+            - title
             - category
             - path
             - description
@@ -1722,7 +1738,22 @@ components:
             - ''
           description: >-
             Connector to the running result of the predicates before it. Missing, empty or any other
-            value falls back to `mode`. Ignored on the first predicate.
+            value falls back to `mode`. Ignored on the first predicate and in mode `LINE`.
+        any:
+          type: boolean
+          default: false
+          description: >-
+            Mode `LINE` only: at least one of the predicates marked `any` has to match. Ignored with
+            `exclude`.
+        namespace:
+          type: string
+          description: For `tag` and `tagword`, only tags in this category (any case).
+        unresolved:
+          type: boolean
+          default: false
+          description: >-
+            For `tag`: if no tag is spelled exactly like `value`, match the tags that differ from it
+            only in case or in spaces and underscores.
         text:
           type: string
           description: >-
