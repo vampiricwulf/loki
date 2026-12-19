@@ -44,6 +44,9 @@ func resetDBDerivedState(newDB *sql.DB) {
 	// paths. Settings are user preferences and survive the swap.
 	lokiSession = make(map[string]any)
 
+	// Searches use the database until the new library's index has been read.
+	startLibraryIndex(newDB)
+
 	// Warm the caches the next request would otherwise pay for.
 	media.WarmRandomSampleCache(newDB)
 	warmLibraryStats(deps)

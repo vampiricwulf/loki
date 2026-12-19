@@ -6,4 +6,6 @@ package main
 //
 //   - line-search: POST /api/media/query mode "LINE", and line:"..." in job
 //     queries.
-var serverFeatures = []string{"line-search"}
+//   - indexed-search: POST /api/media/query with "library" answers from the
+//     search index, or with 409.
+var serverFeatures = []string{"line-search", "indexed-search"}

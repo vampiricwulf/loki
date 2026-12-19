@@ -39,6 +39,12 @@ func filesTagged(labels, pathCol string) string {
 // TagWordSQL matches files with a tag that has a word starting with value,
 // optionally only in one category (any case).
 func TagWordSQL(value, namespace, pathCol string) (string, []any) {
+	labels, args := TagWordLabelsSQL(value, namespace)
+	return filesTagged(labels, pathCol), args
+}
+
+// TagWordLabelsSQL selects the labels TagWordSQL looks for.
+func TagWordLabelsSQL(value, namespace string) (string, []any) {
 	v := EscapeLike(spaced(value))
 	const label = "replace(label, '_', ' ')"
 	// The plain substring test discards nearly every tag before the
@@ -55,12 +61,18 @@ func TagWordSQL(value, namespace, pathCol string) (string, []any) {
 		b.WriteString(" AND category_label = ? COLLATE NOCASE")
 		args = append(args, namespace)
 	}
-	return filesTagged(b.String(), pathCol), args
+	return b.String(), args
 }
 
 // TagExactSQL matches files with the tag spelled value. If no tag is spelled
 // exactly so, every tag that differs only in case or space/underscore counts.
 func TagExactSQL(value, namespace, pathCol string) (string, []any) {
+	labels, args := TagExactLabelsSQL(value, namespace)
+	return filesTagged(labels, pathCol), args
+}
+
+// TagExactLabelsSQL selects the labels TagExactSQL looks for.
+func TagExactLabelsSQL(value, namespace string) (string, []any) {
 	ns := ""
 	if namespace != "" {
 		ns = " AND category_label = ? COLLATE NOCASE"
@@ -75,7 +87,7 @@ func TagExactSQL(value, namespace, pathCol string) (string, []any) {
 	if namespace != "" {
 		args = append(args, namespace)
 	}
-	return filesTagged(labels, pathCol), args
+	return labels, args
 }
 
 // TitleSQL matches files whose name, extension included, contains value.

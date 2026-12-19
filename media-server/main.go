@@ -259,6 +259,8 @@ func initDB() (*sql.DB, error) {
 	// /swipe/api request doesn't pay the SELECT DISTINCT scan.
 	media.WarmRandomSampleCache(db)
 
+	startLibraryIndex(db)
+
 	log.Printf("Connected to SQLite database at: %s", dbPath)
 	return db, nil
 }

@@ -239,7 +239,8 @@ components:
             Capabilities a client may need to check for, since the viewer is updated separately.
             `line-search`: mode `LINE` of `POST /api/media/query`, and the job query condition
             `line:"<base64url JSON predicates>"`. Servers before it was added omit the field and
-            would run a job with that condition on the whole library.
+            would run a job with that condition on the whole library. `indexed-search`: `library` in
+            `POST /api/media/query`; older servers ignore it and search the library they have open.
         version:
           type: string
           description: Server version.
@@ -1665,6 +1666,13 @@ components:
           description: >-
             Evaluated left to right (except in mode `LINE`). Missing or empty returns the whole
             library.
+        library:
+          type: string
+          description: >-
+            Path of the database file the caller has open itself. With it, the query is only
+            answered when the server has the same file open and its search index can answer;
+            otherwise the response is `409` and the caller searches the file. The desktop viewer
+            sends it.
     MediaQueryPredicate:
       type: object
       description: >
@@ -5949,6 +5957,7 @@ paths:
                 version: 2.37.0
                 features:
                   - line-search
+                  - indexed-search
                 timestamp: 1767225600
                 stream:
                   active_connections: 2
@@ -7484,6 +7493,12 @@ paths:
         that matched only a non-visual branch of an `OR` get score `0`.
 
 
+        Most queries are answered from an index of the library in memory, which follows every change
+        to the database, the viewer's included. The database is used for `description`, `hash`,
+        `faces` and `dupe` predicates, for `path` values with `%` or `_` outside mode `LINE`, and
+        until the index has been read after a start or a library switch.
+
+
         An unknown predicate `type` produces invalid SQL and a `500`.
 
 
@@ -7556,6 +7571,14 @@ paths:
                   score: 0.79
         '400':
           description: The body is not valid JSON.
+          content:
+            text/plain:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: >-
+            Only with `library`: the server has another library open, or its search index can't
+            answer this query (yet).
           content:
             text/plain:
               schema:

@@ -67,6 +67,7 @@ func TestResetDBDerivedState(t *testing.T) {
 	// globals are detached from the test DB before it closes.
 	t.Cleanup(func() {
 		deps = oldDeps
+		stopLibraryIndex()
 		tasks.SetVectorIndexForModel(nil, "")
 		tasks.SetFaceIndexForModel(nil, "", nil)
 		resetLibStats()

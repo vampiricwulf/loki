@@ -3,6 +3,7 @@ module github.com/stevecastle/shrike
 go 1.25.0
 
 require (
+	github.com/RoaringBitmap/roaring/v2 v2.33.3
 	github.com/aws/aws-sdk-go-v2 v1.41.5
 	github.com/aws/aws-sdk-go-v2/config v1.32.14
 	github.com/aws/aws-sdk-go-v2/credentials v1.19.14
@@ -21,6 +22,11 @@ require (
 	golang.org/x/image v0.31.0
 	golang.org/x/sys v0.47.0
 	modernc.org/sqlite v1.58.0
+)
+
+require (
+	github.com/bits-and-blooms/bitset v1.24.4 // indirect
+	github.com/mschoch/smat v0.2.0 // indirect
 )
 
 require (

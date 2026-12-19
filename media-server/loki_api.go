@@ -530,6 +530,10 @@ func lokiMediaQueryHandler(deps *Dependencies) http.HandlerFunc {
 	type queryRequest struct {
 		Predicates []Predicate `json:"predicates"`
 		Mode       string      `json:"mode"`
+		// Library is the database file the desktop viewer has open. It can
+		// search that itself, so it only wants an answer (else 409) that is
+		// from the search index and about the same library.
+		Library string `json:"library"`
 	}
 	// Candidate cap for visual predicates: we pull the top-N most similar paths
 	// from the ANN/brute-force search, then compose them with the other SQL
@@ -545,6 +549,11 @@ func lokiMediaQueryHandler(deps *Dependencies) http.HandlerFunc {
 		var req queryRequest
 		if err := readJSON(r, &req); err != nil {
 			httpError(w, "bad request", http.StatusBadRequest)
+			return
+		}
+
+		if req.Library != "" && !isOpenLibrary(r.Context(), deps.DB, req.Library) {
+			httpError(w, "another library is open", http.StatusConflict)
 			return
 		}
 
@@ -670,6 +679,33 @@ func lokiMediaQueryHandler(deps *Dependencies) http.HandlerFunc {
 				}
 				req.Predicates[i].Resolved = paths
 			}
+		}
+
+		if found, err := indexMediaQuery(r.Context(), deps.DB, req.Predicates, req.Mode); err == nil {
+			if hasVisual {
+				items := make([]mediaItemJSON, len(found))
+				for i, row := range found {
+					items[i] = row.item()
+				}
+				sortMediaItemsByScore(items, scoreByPath)
+				writeMediaItems(w, items)
+				return
+			}
+			aw := newMediaArrayWriter(w)
+			for _, row := range found {
+				it := row.item()
+				if aw.add(&it) != nil {
+					return // client went away
+				}
+			}
+			aw.finish()
+			return
+		} else if !errors.Is(err, errNotIndexed) && r.Context().Err() == nil {
+			log.Printf("query: search index: %v", err)
+		}
+		if req.Library != "" {
+			httpError(w, errNotIndexed.Error(), http.StatusConflict)
+			return
 		}
 
 		querySQL, params := BuildMediaQuery(req.Predicates, req.Mode)
