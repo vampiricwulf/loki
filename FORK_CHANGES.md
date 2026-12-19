@@ -12,7 +12,7 @@ The version in `package.json` is the same as upstream's (2.40.0), and the fork d
 | 2 | [Auto Tag skips non-media files](#2-auto-tag-skips-non-media-files) | server | `43b6195` | 3 lines |
 | 3 | [Frames for every video type and AVIF](#3-frames-for-every-video-type-and-avif) | server | `bfe67bc` | small |
 | 4 | [Corrupt files are skipped, not retried forever](#4-corrupt-files-are-skipped-not-retried-forever) | tagger, embed, faces workers | `162fab9` (needs 3) | medium |
-| 5 | [Date sort uses the file's real modified time](#5-date-sort-uses-the-files-real-modified-time) | server, viewer, web UI | `4d27acc` `2fa534b` `18b584e` `caa36a8` `8dca9af` | large |
+| 5 | [Date sort uses the file's real modified time](#5-date-sort-uses-the-files-real-modified-time) | server, viewer, web UI | `4d27acc` `2fa534b` `18b584e` `caa36a8` `8dca9af` `71a00d5` | large |
 | 6 | [Workflow ordering, examples, and running from Home](#6-workflow-ordering-examples-and-running-from-home) | workflow editor, Home page | `94004f6` `fc7db26` `13834ed` `a4e7f08` `17b9e30` (the last needs 8 and `d730758` from 10) | medium |
 | 7 | [A typed search line](#7-a-typed-search-line) | viewer, server | `76c5648` `1865476` `471496a` `edd6ce5` `9b15f4a` `1199373` `342518c` `76384f6` `a7b951d` `2af43d5` `a9a3c4b` `023efde` `6cbdd43` (needs `4d27acc` and `2fa534b` from 5) | large |
 | 8 | [Faster library searches](#8-faster-library-searches) | server, viewer | `90a2009` `a428d52` (needs 7) | medium |
@@ -103,6 +103,7 @@ gitGraph
   commit id: "1c537e0 hard link job"
   commit id: "39acbca in the example"
   commit id: "840f663 hide exact copies"
+  commit id: "71a00d5 dates only move forward"
 ```
 
 ### Taking everything
@@ -110,7 +111,7 @@ gitGraph
 ```bash
 git remote add wulf https://github.com/vampiricwulf/loki.git
 git fetch wulf
-git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663
+git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5
 ```
 
 The result is the same as this fork's `master`, apart from this guide and the README.
@@ -123,7 +124,7 @@ Use that feature's commits from the table, in the order shown. For example, to t
 git cherry-pick -x 94004f6 fc7db26 13834ed a4e7f08
 ```
 
-Within a group the commits build on each other, so take the whole group or a prefix of it. In feature 5, `4d27acc` is the base and the other four add to it. In feature 6, `94004f6` is the base, and `17b9e30` can be left out: it adds two jobs from features 8 and 10 to the example. Feature 7 needs the first two commits of feature 5, because its queries return the modified time. `1865476` is a separate fix that can be taken alone. The commits of feature 7 after `9b15f4a` are fixes to it. Each applies on its own after `9b15f4a`, except that `342518c` needs `1199373`, and `6cbdd43` needs the ones before it. Feature 8 needs feature 7, whose recorded queries its tests check; `a428d52` needs `90a2009`. In feature 10, the server's job (`d730758`) and the helper (`17a5add`) each apply alone; the rest needs feature 7. Features 10 and 11 meet in the key handling, so to take both in full use `d730758 17a5add f7bfbdf b2e331b 1e22568 9f631d1 225c8e1`, in that order, after feature 7. The two commits of feature 12 need nothing else, and `7a12c3b` can be taken without `982daa3`. In feature 13, `6ebb2a5`, `4dde266`, `89ab50a` and `e12da72` each apply alone; `114e4f4` needs `4d27acc` and `6ebb2a5`, and `f0a0d61` needs `4dde266`. Feature 4 needs feature 3: without it, `.m4v` and `.avif` files would be skipped for good instead of tagged.
+Within a group the commits build on each other, so take the whole group or a prefix of it. In feature 5, `4d27acc` is the base and the other five add to it. In feature 6, `94004f6` is the base, and `17b9e30` can be left out: it adds two jobs from features 8 and 10 to the example. Feature 7 needs the first two commits of feature 5, because its queries return the modified time. `1865476` is a separate fix that can be taken alone. The commits of feature 7 after `9b15f4a` are fixes to it. Each applies on its own after `9b15f4a`, except that `342518c` needs `1199373`, and `6cbdd43` needs the ones before it. Feature 8 needs feature 7, whose recorded queries its tests check; `a428d52` needs `90a2009`. In feature 10, the server's job (`d730758`) and the helper (`17a5add`) each apply alone; the rest needs feature 7. Features 10 and 11 meet in the key handling, so to take both in full use `d730758 17a5add f7bfbdf b2e331b 1e22568 9f631d1 225c8e1`, in that order, after feature 7. The two commits of feature 12 need nothing else, and `7a12c3b` can be taken without `982daa3`. In feature 13, `6ebb2a5`, `4dde266`, `89ab50a` and `e12da72` each apply alone; `114e4f4` needs `4d27acc` and `6ebb2a5`, and `f0a0d61` needs `4dde266`. Feature 4 needs feature 3: without it, `.m4v` and `.avif` files would be skipped for good instead of tagged.
 
 The ONNX workers (`cmd/onnxtag`, `cmd/embed`) are built separately from the server. Features 1 and 4 change them, so they need rebuilding with `media-server/scripts/fetch-bundled-deps.{ps1,sh}` as well as the server.
 
@@ -173,7 +174,7 @@ A missing ffmpeg, a timeout or a cancellation still fail, and callers that proce
 
 ## 5. Date sort uses the file's real modified time
 
-Commits `4d27acc` (server), `2fa534b` (viewer), `18b584e` (File Info card), `caa36a8` (Media Browser checkbox) and `8dca9af` (Media Browser column).
+Commits `4d27acc` (server), `2fa534b` (viewer), `18b584e` (File Info card), `caa36a8` (Media Browser checkbox), `8dca9af` (Media Browser column) and `71a00d5` (dates only move forward).
 
 Sorting by Date used the tag's `created_at`. The Go server writes that in seconds and the desktop app writes it in milliseconds, and re-tagging resets it. A batch of re-tagged videos (mp4, m4v) would jump to the top whatever their file dates were. The fork adds a `media.mtime` column (milliseconds since the epoch) holding the file's own modified time, and both query builders sort on it.
 
@@ -211,6 +212,11 @@ When `mtime` is unknown, it falls back to the tag's `created_at`, converted to m
 - **`8dca9af`, Media Browser column.** Media Browser rows show a Modified column, and the item JSON carries `mtime`.
 
   ![Media Browser with a Modified column](docs/fork/media-browser-modified.png)
+
+- **`71a00d5`, dates only move forward.** The shared upsert of `4d27acc` replaced a stored date whenever the date on disk differed, and listing a folder as an admin runs it for every file listed. It now replaces a stored date only with a newer one.
+  - The names of a hard-linked file share one date on disk, and the Hard Link Duplicates job of feature 20 leaves the oldest there. Before this commit, listing such a folder gave every one of those library items that shared date.
+  - A file that was modified still moves up. A file whose date was set back keeps the stored one.
+  - Take it with `1c537e0` if you take feature 20. It needs only `4d27acc`.
 
 ## 6. Workflow ordering, examples, and running from Home
 
@@ -536,7 +542,7 @@ Commits `b40854a` (uploads), `1c537e0` (the job) and `39acbca` (a step in the Li
 - Files are compared by size, then by their first and last 4 KB, then by a SHA-256 of all of it. The stored hash isn't used: it covers the first 3 MB, and is out of date for a file changed since.
 - The link is made under a temporary name and then takes the file's place, so there is a file at every path at every moment. A file that changed since it was read, is open in another program or is read-only is skipped.
 - Files on different drives aren't linked, nor are drives without hard links, such as exFAT. At the drive's limit of names for one file (1,024 on NTFS) it starts another one.
-- Linked files share one modified date. They get the oldest; the dates stored in the library don't change.
+- Linked files share one modified date. They get the oldest. The job doesn't change the dates stored in the library; with feature 5, take `71a00d5` too, or listing a folder afterwards gives its items the shared date.
 - **Dry Run** reports the files and the space without changing anything.
 
 In a test with 1,600 generated PNG files, 1,100 of them identical, 502 files were left on the disk.
