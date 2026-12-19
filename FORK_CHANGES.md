@@ -21,6 +21,7 @@ The version in `package.json` is the same as upstream's (2.40.0), and the fork d
 | 11 | [Changeable keyboard shortcuts](#11-changeable-keyboard-shortcuts) | viewer | `b2e331b` (needs `17a5add` and `f7bfbdf` from 10) | medium |
 | 12 | [Videos the browser can't decode](#12-videos-the-browser-cant-decode) | viewer | `7a12c3b` `982daa3` | medium |
 | 13 | [Jobs keep their results when the database is busy](#13-jobs-keep-their-results-when-the-database-is-busy) | server, viewer | `6ebb2a5` `114e4f4` `4dde266` `89ab50a` `f0a0d61` `e12da72` (`114e4f4` needs `4d27acc` from 5) | medium |
+| 14 | [Tag thumbnails don't wait for tag counts](#14-tag-thumbnails-dont-wait-for-tag-counts) | viewer | `b1c687a` | small |
 
 Each commit makes one change. The history is a straight line on top of upstream `master`:
 
@@ -73,6 +74,7 @@ gitGraph
   commit id: "89ab50a tags in one write"
   commit id: "f0a0d61 server SQLite"
   commit id: "e12da72 viewer SQLite"
+  commit id: "b1c687a count connection"
 ```
 
 ### Taking everything
@@ -80,7 +82,7 @@ gitGraph
 ```bash
 git remote add wulf https://github.com/vampiricwulf/loki.git
 git fetch wulf
-git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72
+git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a
 ```
 
 The result is the same as this fork's `master`, apart from this guide and the README.
@@ -380,6 +382,16 @@ About the versions:
 - `modernc.org/sqlite` v1.58.0 is the newest that builds with Go 1.25, which `release.yml` uses. v1.60.1 and later ask for Go 1.26.
 - `sqlite3` 6.0.1 keeps the same API, background queries and `interrupt()`. Its repository is archived, so it won't get further updates. SQLite withdrew 3.52.0 and moved its features to 3.53.0, but its `wal.c` is identical to the fixed one in 3.51.3.
 - `sqlite3` 6.0.1 asks for Node 20.17 or later, and `release.yml` installs Node 18. Installing it with Node 18 was not tried.
+
+## 14. Tag thumbnails don't wait for tag counts
+
+Commit `b1c687a`, in the new `src/main/count-lane.ts`. It stands alone.
+
+The tag list asks for the number of files of every tag on screen. Those counts ran on the viewer's one shared connection, so tag thumbnails and everything else waited until the last count was done. Counts now have their own connection and run one at a time.
+
+Both halves are needed. `sqlite3` works on the four libuv threads that all connections share, and a statement waiting for a busy connection holds one, so four pending counts stopped the other connections too.
+
+On a large library, with a screenful of counts and thumbnails asked for at once, the thumbnails came back almost immediately instead of with the last count. The counts took about as long as before.
 
 ---
 

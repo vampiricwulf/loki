@@ -22,6 +22,7 @@ See **[FORK_CHANGES.md](FORK_CHANGES.md)** for the full guide: commit hashes, wh
 | Changeable keyboard shortcuts | Click a shortcut in the viewer's settings to give it another key |
 | Videos the browser can't decode | Motion JPEG and other undecodable videos play in the desktop viewer from a converted copy, and the error screen no longer offers to remove a file that is still on disk |
 | Jobs keep their results when the database is busy | A save waits for its turn instead of failing with "database is locked", ingest no longer blocks other jobs, and both programs use an SQLite without the WAL corruption bug |
+| Tag thumbnails don't wait for tag counts | The tag list's counts run on their own connection, so thumbnails and other queries aren't held up by them |
 | Tests leave your own logs alone | Running the server's tests no longer adds entries to the developer's own query log and workflow runs |
 
 ![Run a Workflow panel on the Home page](docs/fork/home-run-workflow.png)
