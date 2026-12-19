@@ -24,6 +24,8 @@ The version in `package.json` is the same as upstream's (2.40.0), and the fork d
 | 14 | [Tag thumbnails don't wait for tag counts](#14-tag-thumbnails-dont-wait-for-tag-counts) | viewer | `b1c687a` | small |
 | 15 | [Writes take turns](#15-writes-take-turns) | server | `820fceb` | small |
 | 16 | [Searches from memory](#16-searches-from-memory) | server, viewer | `194aec8` `1b4cfd1` `d734ead` (needs 5, 7 and `4dde266` `f0a0d61` from 13) | medium |
+| 17 | [A compact library](#17-a-compact-library) | server, viewer | `ea22c90` `ec11cd0` `db4c5b2` `f984d59` `36161f3` `6a09ef1` `43c4915` `7e91df0` `5177d3c` `ef601e2` (needs 5, 7, 8, 10, 11, 13, 14, 15, 16) | large |
+| 18 | [Shorter job records](#18-shorter-job-records) | server | `301f4ff` (needs `90a2009` from 8) | small |
 
 Each commit makes one change. The history is a straight line on top of upstream `master`:
 
@@ -81,6 +83,17 @@ gitGraph
   commit id: "194aec8 list writer"
   commit id: "1b4cfd1 search index"
   commit id: "d734ead viewer asks it"
+  commit id: "ea22c90 compact layout"
+  commit id: "ec11cd0 server tag edits"
+  commit id: "db4c5b2 viewer tag edits"
+  commit id: "f984d59 index reads it"
+  commit id: "36161f3 search by number"
+  commit id: "6a09ef1 half precision"
+  commit id: "43c4915 conversion"
+  commit id: "7e91df0 viewer refuses newer"
+  commit id: "5177d3c Compact Library page"
+  commit id: "301f4ff shorter logs"
+  commit id: "ef601e2 one tag index"
 ```
 
 ### Taking everything
@@ -88,7 +101,7 @@ gitGraph
 ```bash
 git remote add wulf https://github.com/vampiricwulf/loki.git
 git fetch wulf
-git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead
+git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2
 ```
 
 The result is the same as this fork's `master`, apart from this guide and the README.
@@ -435,6 +448,56 @@ Measured on a generated library of 200,000 files with 4 million tag assignments,
 | A whole category | 10,203 ms | 39 ms |
 
 Reading that library at the start took about 4 seconds. Tagging file by file took as long with the triggers as without. One statement that changed 140,000 rows took 1.3 seconds instead of 1.0, and more than 20,000 changed files at once make the server read the whole library again, with SQL answering until that is done. The index is held in memory for as long as the server runs.
+
+## 17. A compact library
+
+Commits `ea22c90` `ec11cd0` `db4c5b2` `f984d59` `36161f3` `6a09ef1` `43c4915` `7e91df0` `5177d3c` `ef601e2`. Take them together, after features 5, 7, 8, 10, 11, 13, 14, 15 and 16. Nothing changes for a library until someone converts it.
+
+Every row of `media_tag_by_category` holds the file's full path, the tag and the category as text, and each index holds them again. In a compact library files and tags are numbers:
+
+| Table | Holds |
+| --- | --- |
+| `media` | as before, with a number (`id`) for each file |
+| `tag_key` | each tag and category once, with a number and how many files have it |
+| `file_tag` | file number, tag number, time, weight, date added |
+| `media_tag_by_category` | a view with the old columns, and triggers that pass inserts, updates and deletes on to the tables above |
+
+`user_version` is 1 in such a library, and 0 in all others.
+
+- **Both programs keep one set of queries.** The view answers the old ones. Searches and counts are turned into queries on the numbers by the pairs in `media/compact-sql.json`, which the server (`media.SearchSQL`) and the viewer (`searchSQL`) share. `media_query_compact_test.go` runs 1,500 random searches on an ordinary library, through the view and with the numbers, and the rows have to be the same.
+- **Fingerprints** are stored with 16-bit instead of 32-bit numbers. Reading them is the same for the rest of the code, and an export has full precision again.
+- **Converting** is on the server's `/compact` page, linked from Config. It writes a new file beside the library, compares every row of the two, checks the indexes, and only then renames them. The old library is kept as `.before-compact`, and the page can go back to it or delete it.
+- **The library is closed for that**, so it isn't a job: the job queue is kept in the library. Other requests get a 503 until it is open again. It is refused while a job runs, and stops without changing anything when another program has the library open, when something was saved in it at the last moment, or when a comparison fails.
+- **After a power cut** in the middle of the switch, the next start of the server or the viewer puts a library back under its name.
+- **Older versions** of either program can't use a compact library. From these commits on, both refuse a library that is newer than they know.
+
+Things to know before taking it:
+
+- Tags left over from files that are no longer in `media` bring those files back as entries without details, because a tag needs a file. The log says how many there were.
+- The conversion needs as much free space as the library takes.
+- API keys are kept in the library, so a conversion can only be followed or cancelled with a login.
+
+Measured on a generated library of 60,000 files with 934,000 tag assignments: the file went from 247 MB to 38 MB in about 8 seconds. Queries in both, with the same results:
+
+| Query | Before | Compact |
+| --- | --- | --- |
+| A common tag (36,000 files) | 50 ms | 34 ms |
+| Two tags | 40 ms | 26 ms |
+| A tag without another | 42 ms | 27 ms |
+| Part of a tag name | 63 ms | 30 ms |
+| Counting a category's files | 951 ms | 94 ms |
+| Tag suggestions in the Media Browser | 14 ms | 0.1 ms |
+| Files of either tag on the swipe page | 41 ms | 47 ms |
+
+How much smaller a library gets depends on how much of it is tags and fingerprints.
+
+## 18. Shorter job records
+
+Commit `301f4ff`. It needs `90a2009` from feature 8.
+
+A job's whole log is kept in the library, and every log is read into memory at the start. A job that worked through a large library can have hundreds of thousands of lines. Once a job is over, the first and last 500 lines are kept, with a line between them that says how many were left out. Older jobs are shortened at the next start.
+
+The list of files a job made isn't touched. A log is kept whole while a job in the list takes it as its input, as jobs after one without a file list do.
 
 ---
 

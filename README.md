@@ -25,6 +25,8 @@ See **[FORK_CHANGES.md](FORK_CHANGES.md)** for the full guide: commit hashes, wh
 | Tag thumbnails don't wait for tag counts | The tag list's counts run on their own connection, so thumbnails and other queries aren't held up by them |
 | Writes take turns | The server's jobs save in the order they asked, so one isn't kept waiting for seconds while others go first |
 | Searches from memory | The server keeps the library's tags in memory, so searches finish several times sooner. The viewer uses it when the server is running, and searches by itself when it isn't |
+| A compact library | An optional conversion that stores files and tags as numbers, so the library takes much less space and tag searches are quicker. It is checked row by row, and you can go back |
+| Shorter job records | A finished job keeps the first and last 500 lines of its log instead of all of it |
 | Tests leave your own logs alone | Running the server's tests no longer adds entries to the developer's own query log and workflow runs |
 
 ![Run a Workflow panel on the Home page](docs/fork/home-run-workflow.png)
