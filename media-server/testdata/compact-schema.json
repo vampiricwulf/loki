@@ -2,7 +2,7 @@
   "CREATE TABLE media (\n\t\t\"path\" TEXT NOT NULL UNIQUE,\n\t\telo REAL,\n\t\theight INTEGER,\n\t\twidth INTEGER,\n\t\tmtime INTEGER,\n\t\tbattles INTEGER,\n\t\t\"size\" INTEGER,\n\t\thash TEXT,\n\t\tviews INTEGER,\n\t\twins INTEGER,\n\t\tlosses INTEGER,\n\t\tthumbnail_path_600 TEXT,\n\t\tthumbnail_path_1200 TEXT,\n\t\tdescription TEXT,\n\t\ttranscript TEXT,\n\t\tpreview BLOB,\n\t\tid INTEGER PRIMARY KEY AUTOINCREMENT\n\t)",
   "CREATE TABLE tag_key (\n\t\tid INTEGER PRIMARY KEY,\n\t\tlabel TEXT NOT NULL,\n\t\tcategory TEXT NOT NULL,\n\t\tassignments INTEGER NOT NULL DEFAULT 0,\n\t\tUNIQUE (label, category)\n\t)",
   "CREATE TABLE file_tag (\n\t\tfile_id INTEGER NOT NULL REFERENCES media (id) ON DELETE CASCADE,\n\t\ttag_id INTEGER NOT NULL,\n\t\ttime_stamp REAL NOT NULL DEFAULT 0,\n\t\tweight REAL,\n\t\tcreated_at INTEGER,\n\t\tPRIMARY KEY (file_id, tag_id, time_stamp)\n\t) WITHOUT ROWID",
-  "CREATE INDEX by_tag ON file_tag (tag_id, file_id)",
+  "CREATE INDEX by_tag ON file_tag (tag_id, file_id, weight, time_stamp, created_at)",
   "CREATE TRIGGER file_tag_insert AFTER INSERT ON file_tag BEGIN\n\t\tUPDATE tag_key SET assignments = assignments + 1 WHERE id = NEW.tag_id;\n\tEND",
   "CREATE TRIGGER file_tag_delete AFTER DELETE ON file_tag BEGIN\n\t\tUPDATE tag_key SET assignments = assignments - 1 WHERE id = OLD.tag_id;\n\tEND",
   "CREATE TRIGGER file_tag_update AFTER UPDATE OF tag_id ON file_tag WHEN NEW.tag_id \u003c\u003e OLD.tag_id BEGIN\n\t\tUPDATE tag_key SET assignments = assignments - 1 WHERE id = OLD.tag_id;\n\t\tUPDATE tag_key SET assignments = assignments + 1 WHERE id = NEW.tag_id;\n\tEND",

@@ -3,9 +3,11 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -87,6 +89,38 @@ func TestCountsOnACompactLibrary(t *testing.T) {
 			t.Errorf("impact of %s: %+v %v on compact, %+v %v on ordinary", category, b, err2, a, err)
 		}
 	}
+	listed := func(db *sql.DB, query string, args ...any) (out []string) {
+		rows, err := db.Query(media.SearchSQL(db, query), args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		cols, _ := rows.Columns()
+		for rows.Next() {
+			row, ptrs := make([]any, len(cols)), make([]any, len(cols))
+			for i := range row {
+				ptrs[i] = &row[i]
+			}
+			if err := rows.Scan(ptrs...); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, fmt.Sprint(row...))
+		}
+		return out
+	}
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{{media.SuggestTagsSQL, []any{"%A%", 25}}, {media.SuggestTagsSQL, []any{"%", 2}}, {media.SuggestCategoriesSQL, []any{"%e%", 25}}, {tagsPerFileSQL, nil}, {tagRowsSQL, nil}} {
+		a, b := listed(ordinary, q.sql, q.args...), listed(compact, q.sql, q.args...)
+		if q.sql == tagsPerFileSQL {
+			slices.Sort(a)
+			slices.Sort(b)
+		}
+		if len(a) == 0 || !slices.Equal(a, b) {
+			t.Errorf("%s: %v on compact, %v on ordinary", q.sql, b, a)
+		}
+	}
 	if a, b := count(ordinary, tagsListHandler, "GET", "/", ""), count(compact, tagsListHandler, "GET", "/", ""); a != b {
 		t.Errorf("tag list: %s on compact, %s on ordinary", b, a)
 	}
@@ -97,6 +131,7 @@ func TestCountsAreRewritten(t *testing.T) {
 	compact := mediatest.NewLibrary(t, true)
 	for _, q := range []string{
 		tagCountSQL, categoryCountSQL, categoryCountCappedSQL, categoryImpactSQL, tagsListSQL,
+		media.SuggestTagsSQL, media.SuggestCategoriesSQL, tagsPerFileSQL, tagRowsSQL,
 	} {
 		if got := media.SearchSQL(compact, q); strings.Contains(got, "media_tag_by_category") || strings.Contains(got, "media_path") {
 			t.Errorf("not rewritten: %s", got)

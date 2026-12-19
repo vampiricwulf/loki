@@ -63,7 +63,8 @@ var compactSchema = []string{
 		created_at INTEGER,
 		PRIMARY KEY (file_id, tag_id, time_stamp)
 	) WITHOUT ROWID`,
-	`CREATE INDEX by_tag ON file_tag (tag_id, file_id)`,
+	// All of a row, so that a search for a tag reads nothing else.
+	`CREATE INDEX by_tag ON file_tag (tag_id, file_id, weight, time_stamp, created_at)`,
 
 	`CREATE TRIGGER file_tag_insert AFTER INSERT ON file_tag BEGIN
 		UPDATE tag_key SET assignments = assignments + 1 WHERE id = NEW.tag_id;
@@ -193,7 +194,7 @@ func RecountTags(ctx context.Context, db *sql.DB) (fixed int, err error) {
 }
 
 // compactRewrites turn a search written for the tag table into one on the
-// numbers behind the view, which is two to three times as fast. The searches
+// numbers behind the view, which is up to several times as fast. The searches
 // are put together from a few fixed phrases, and values are always bound
 // parameters, so there is nothing else in them to match. The viewer reads the
 // same file (src/main/compact.ts).

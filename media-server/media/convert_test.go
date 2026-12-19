@@ -220,8 +220,8 @@ func TestConvertChecksTheResult(t *testing.T) {
 		"media_embedding": `UPDATE media_embedding SET vector = zeroblob(8)`,
 		"count":           `UPDATE tag_key SET assignments = 7 WHERE label = 'dog'`,
 		// As many entries as there are tags, leading to other files.
-		"by_tag": `DROP INDEX by_tag; CREATE INDEX by_tag ON file_tag (tag_id, (file_id + 1));
-			PRAGMA writable_schema = ON; UPDATE sqlite_master SET sql = 'CREATE INDEX by_tag ON file_tag (tag_id, file_id)' WHERE name = 'by_tag';
+		"by_tag": `DROP INDEX by_tag; CREATE INDEX by_tag ON file_tag (tag_id, (file_id + 1), weight, time_stamp, created_at);
+			PRAGMA writable_schema = ON; UPDATE sqlite_master SET sql = 'CREATE INDEX by_tag ON file_tag (tag_id, file_id, weight, time_stamp, created_at)' WHERE name = 'by_tag';
 			PRAGMA writable_schema = RESET`,
 	} {
 		t.Run(what, func(t *testing.T) {

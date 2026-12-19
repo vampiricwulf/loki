@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/stevecastle/shrike/media"
 )
 
 // -----------------------------------------------------------------------------
@@ -97,6 +99,11 @@ func (n *pathTreeNode) find(q string) *pathTreeNode {
 	return node
 }
 
+const (
+	tagsPerFileSQL = `SELECT media_path, COUNT(*) FROM media_tag_by_category GROUP BY media_path`
+	tagRowsSQL     = `SELECT COUNT(*) FROM media_tag_by_category`
+)
+
 func buildPathTree(db *sql.DB, metric string) (*pathTreeNode, error) {
 	var (
 		rows     *sql.Rows
@@ -110,8 +117,7 @@ func buildPathTree(db *sql.DB, metric string) (*pathTreeNode, error) {
 		// GROUP BY rides the (media_path, ...) PK, and one row per item is
 		// what keeps `covered` exact.
 		hasCount = true
-		rows, err = db.Query(
-			`SELECT media_path, COUNT(*) FROM media_tag_by_category GROUP BY media_path`)
+		rows, err = db.Query(media.SearchSQL(db, tagsPerFileSQL))
 	case strings.HasPrefix(metric, "embed:"):
 		rows, err = db.Query(
 			`SELECT media_path FROM media_embedding WHERE model = ?`,
@@ -336,7 +342,7 @@ func treemapMetricsHandler(deps *Dependencies) http.HandlerFunc {
 			return
 		}
 		out = append(out, metricInfo{"items", "Items", n})
-		if err := deps.DB.QueryRow(`SELECT COUNT(*) FROM media_tag_by_category`).Scan(&n); err != nil {
+		if err := deps.DB.QueryRow(media.SearchSQL(deps.DB, tagRowsSQL)).Scan(&n); err != nil {
 			httpError(w, err.Error(), http.StatusInternalServerError)
 			return
 		}

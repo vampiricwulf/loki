@@ -1585,6 +1585,23 @@ func SuggestFilters() []string {
 	}
 }
 
+const (
+	SuggestTagsSQL = `
+        SELECT DISTINCT tag_label
+        FROM media_tag_by_category
+        WHERE tag_label COLLATE NOCASE LIKE ? ESCAPE '\'
+        ORDER BY tag_label
+        LIMIT ?
+    `
+	SuggestCategoriesSQL = `
+        SELECT DISTINCT category_label
+        FROM media_tag_by_category
+        WHERE category_label COLLATE NOCASE LIKE ? ESCAPE '\'
+        ORDER BY category_label
+        LIMIT ?
+    `
+)
+
 // SuggestTagLabels returns distinct tag labels matching a prefix (case-insensitive)
 func SuggestTagLabels(db *sql.DB, prefix string, limit int) ([]string, error) {
 	if db == nil {
@@ -1594,13 +1611,7 @@ func SuggestTagLabels(db *sql.DB, prefix string, limit int) ([]string, error) {
 		limit = 25
 	}
 	like := "%" + escapeLikePattern(strings.TrimSpace(prefix)) + "%"
-	rows, err := db.Query(`
-        SELECT DISTINCT tag_label
-        FROM media_tag_by_category
-        WHERE tag_label COLLATE NOCASE LIKE ? ESCAPE '\'
-        ORDER BY tag_label
-        LIMIT ?
-    `, like, limit)
+	rows, err := db.Query(SearchSQL(db, SuggestTagsSQL), like, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1671,13 +1682,7 @@ func SuggestCategoryLabels(db *sql.DB, prefix string, limit int) ([]string, erro
 		limit = 25
 	}
 	like := "%" + escapeLikePattern(strings.TrimSpace(prefix)) + "%"
-	rows, err := db.Query(`
-        SELECT DISTINCT category_label
-        FROM media_tag_by_category
-        WHERE category_label COLLATE NOCASE LIKE ? ESCAPE '\'
-        ORDER BY category_label
-        LIMIT ?
-    `, like, limit)
+	rows, err := db.Query(SearchSQL(db, SuggestCategoriesSQL), like, limit)
 	if err != nil {
 		return nil, err
 	}
