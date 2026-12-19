@@ -17,7 +17,7 @@ The version in `package.json` is the same as upstream's (2.40.0), and the fork d
 | 7 | [A typed search line](#7-a-typed-search-line) | viewer, server | `76c5648` `1865476` `471496a` `edd6ce5` `9b15f4a` `1199373` `342518c` `76384f6` `a7b951d` `2af43d5` `a9a3c4b` `023efde` `6cbdd43` (needs `4d27acc` and `2fa534b` from 5) | large |
 | 8 | [Faster library searches](#8-faster-library-searches) | server, viewer | `90a2009` `a428d52` (needs 7) | medium |
 | 9 | [Tests leave your own logs alone](#9-tests-leave-your-own-logs-alone) | server tests | `c7c5a61` | small |
-| 10 | [Similar images as one item](#10-similar-images-as-one-item) | server, viewer | `d730758` `17a5add` `f7bfbdf` `1e22568` (needs 7, and 11 before the last one) | large |
+| 10 | [Similar images as one item](#10-similar-images-as-one-item) | server, viewer | `d730758` `17a5add` `f7bfbdf` `1e22568` `9f631d1` (needs 7, and 11 before `1e22568`) | large |
 | 11 | [Changeable keyboard shortcuts](#11-changeable-keyboard-shortcuts) | viewer | `b2e331b` (needs `17a5add` and `f7bfbdf` from 10) | medium |
 | 12 | [Videos the browser can't decode](#12-videos-the-browser-cant-decode) | viewer | `7a12c3b` `982daa3` | medium |
 
@@ -64,6 +64,7 @@ gitGraph
   commit id: "1e22568 side bar"
   commit id: "7a12c3b playable copy"
   commit id: "982daa3 error screen"
+  commit id: "9f631d1 least censored"
 ```
 
 ### Taking everything
@@ -71,7 +72,7 @@ gitGraph
 ```bash
 git remote add wulf https://github.com/vampiricwulf/loki.git
 git fetch wulf
-git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3
+git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1
 ```
 
 The result is the same as this fork's `master`, apart from this guide and the README.
@@ -297,7 +298,7 @@ Commit `c7c5a61`. Running the Go tests added entries to the developer's real `qu
 
 ## 10. Similar images as one item
 
-Commits `d730758` (job and API), `17a5add` (helper), `f7bfbdf` (the library) and `1e22568` (the side bar). The side bar's keys are part of feature 11's list, so take `b2e331b` before it.
+Commits `d730758` (job and API), `17a5add` (helper), `f7bfbdf` (the library), `1e22568` (the side bar) and `9f631d1` (the least censored file first). The side bar's keys are part of feature 11's list, so take `b2e331b` before it.
 
 A library with several sizes, crops or edits of the same picture lists it once, with a number for how many files there are. Opening it shows the others in a faded bar at the side.
 
@@ -320,6 +321,13 @@ A library with several sizes, crops or edits of the same picture lists it once, 
 - Up and Down move through the look-alikes, and the bar is bright while they do. Deleting, tagging and rating act on the picture on screen. Without a large picture open they act on the item selected in the list.
 - The stored set is there at once. The server is then asked about this one image, which also finds files added since the last run.
 - The settings have its side (right, left or off) and the similarity, from 80 to 100%. If the groups were made with another percentage, a button runs the job again.
+
+**`9f631d1`: the least censored file stands for its set,** even when another has more pixels. It goes by the tags Auto Tag adds, in three steps:
+1. No censorship tag, or only `uncensored`.
+2. Parts hidden by the scene itself (`steam censor`, `hair censor`, `convenient censoring` and the like), or a file tagged both `uncensored` and censored.
+3. Parts covered over (`bar censor`, `mosaic censoring`, plain `censored` and the like).
+
+Within a step the order is as before: most pixels, then the bigger file. A file that hasn't been tagged counts as the first step. It needs `d730758` and `f7bfbdf`, and can be left out.
 
 | Moving with Up and Down | Settings |
 |---|---|
