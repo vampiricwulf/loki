@@ -15,6 +15,11 @@ import "fmt"
 // stayed in rollback mode. synchronous=NORMAL is the documented safe
 // pairing for WAL (durable across application crashes, fsync only at
 // checkpoints) and makes the server's many small writes far cheaper.
+//
+// _txlock=immediate makes every transaction take the write lock when it
+// begins, where busy_timeout applies. A deferred one that reads first can't
+// wait: if another writer commits before its first write, that write fails at
+// once (SQLITE_BUSY_SNAPSHOT).
 func sqliteDSN(dbPath string) string {
-	return fmt.Sprintf("file:%s?_pragma=busy_timeout=5000&_pragma=foreign_keys=ON&_pragma=journal_mode=WAL&_pragma=synchronous=NORMAL", dbPath)
+	return fmt.Sprintf("file:%s?_pragma=busy_timeout=5000&_pragma=foreign_keys=ON&_pragma=journal_mode=WAL&_pragma=synchronous=NORMAL&_txlock=immediate", dbPath)
 }
