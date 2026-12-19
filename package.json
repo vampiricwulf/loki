@@ -214,7 +214,7 @@
     "rimraf": "^6.1.2",
     "sass": "^1.97.1",
     "sass-loader": "^13.2.1",
-    "sqlite3": "^5.1.7",
+    "sqlite3": "^6.0.1",
     "style-loader": "^3.3.2",
     "terser-webpack-plugin": "^5.3.16",
     "ts-jest": "^29.4.6",
