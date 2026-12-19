@@ -14,12 +14,18 @@ type StoredEmbedding struct {
 
 // UpsertEmbedding writes (or replaces) the embedding for path under model.
 func UpsertEmbedding(db *sql.DB, path, model string, vec []float32, createdAt int64) error {
+	encode := embedvec.Encode
+	if compact, err := IsCompact(db); err != nil {
+		return err
+	} else if compact {
+		encode = embedvec.EncodeHalf
+	}
 	_, err := db.Exec(
 		`INSERT INTO media_embedding (media_path, model, dim, vector, created_at)
 		 VALUES (?,?,?,?,?)
 		 ON CONFLICT(media_path, model)
 		 DO UPDATE SET dim=excluded.dim, vector=excluded.vector, created_at=excluded.created_at`,
-		path, model, len(vec), embedvec.Encode(vec), createdAt,
+		path, model, len(vec), encode(vec), createdAt,
 	)
 	return err
 }
@@ -42,18 +48,19 @@ func HasEmbedding(db *sql.DB, path, model string) (bool, error) {
 
 // GetEmbedding returns the decoded vector for path/model.
 func GetEmbedding(db *sql.DB, path, model string) ([]float32, bool, error) {
+	var dim int
 	var blob []byte
 	err := db.QueryRow(
-		`SELECT vector FROM media_embedding WHERE media_path=? AND model=?`,
+		`SELECT dim, vector FROM media_embedding WHERE media_path=? AND model=?`,
 		path, model,
-	).Scan(&blob)
+	).Scan(&dim, &blob)
 	if err == sql.ErrNoRows {
 		return nil, false, nil
 	}
 	if err != nil {
 		return nil, false, err
 	}
-	v, err := embedvec.Decode(blob)
+	v, err := embedvec.DecodeDim(blob, dim)
 	return v, true, err
 }
 
@@ -80,7 +87,7 @@ func GetEmbeddingsForPaths(db *sql.DB, model string, paths []string) (map[string
 			args = append(args, p)
 		}
 		rows, err := db.Query(
-			`SELECT media_path, vector FROM media_embedding WHERE model = ? AND media_path IN (`+string(placeholders)+`)`,
+			`SELECT media_path, dim, vector FROM media_embedding WHERE model = ? AND media_path IN (`+string(placeholders)+`)`,
 			args...,
 		)
 		if err != nil {
@@ -88,12 +95,13 @@ func GetEmbeddingsForPaths(db *sql.DB, model string, paths []string) (map[string
 		}
 		for rows.Next() {
 			var path string
+			var dim int
 			var blob []byte
-			if err := rows.Scan(&path, &blob); err != nil {
+			if err := rows.Scan(&path, &dim, &blob); err != nil {
 				rows.Close()
 				return nil, err
 			}
-			v, err := embedvec.Decode(blob)
+			v, err := embedvec.DecodeDim(blob, dim)
 			if err != nil {
 				rows.Close()
 				return nil, err
@@ -113,7 +121,7 @@ func GetEmbeddingsForPaths(db *sql.DB, model string, paths []string) (map[string
 // brute-force scan (Phase 1) and the index builder (Phase 2).
 func LoadAllEmbeddings(db *sql.DB, model string) ([]StoredEmbedding, error) {
 	rows, err := db.Query(
-		`SELECT media_path, vector FROM media_embedding WHERE model=?`, model,
+		`SELECT media_path, dim, vector FROM media_embedding WHERE model=?`, model,
 	)
 	if err != nil {
 		return nil, err
@@ -122,11 +130,12 @@ func LoadAllEmbeddings(db *sql.DB, model string) ([]StoredEmbedding, error) {
 	var out []StoredEmbedding
 	for rows.Next() {
 		var path string
+		var dim int
 		var blob []byte
-		if err := rows.Scan(&path, &blob); err != nil {
+		if err := rows.Scan(&path, &dim, &blob); err != nil {
 			return nil, err
 		}
-		v, err := embedvec.Decode(blob)
+		v, err := embedvec.DecodeDim(blob, dim)
 		if err != nil {
 			return nil, err
 		}

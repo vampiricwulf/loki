@@ -238,7 +238,7 @@ func embeddingsHandler(deps *Dependencies) http.HandlerFunc {
 				}
 				row := map[string]any{"model": m, "dim": dim, "created_at": createdAt}
 				if includeVector {
-					if vec, err := embedvec.Decode(blob); err == nil {
+					if vec, err := embedvec.DecodeDim(blob, dim); err == nil {
 						row["vector"] = vec
 					}
 				}

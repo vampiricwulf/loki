@@ -11,10 +11,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/stevecastle/shrike/embedvec"
 	"github.com/stevecastle/shrike/media"
+	"github.com/stevecastle/shrike/media/mediatest"
 	"github.com/stevecastle/shrike/storage"
 	_ "modernc.org/sqlite"
 )
@@ -273,5 +276,31 @@ func TestExportKeys_CollisionAndOutsideRoot(t *testing.T) {
 	// The Windows loose file flattens to its basename.
 	if keys[`C:\Users\steve\loose.png`] != "loose.png" {
 		t.Errorf("outside-root key = %q, want loose.png", keys[`C:\Users\steve\loose.png`])
+	}
+}
+
+// An export can go to a program that doesn't know half precision.
+func TestExportHasFullPrecisionVectors(t *testing.T) {
+	db := mediatest.NewLibrary(t, true)
+	file := filepath.Join(t.TempDir(), "a.jpg")
+	mustExec(t, db, `INSERT INTO media (path) VALUES (?)`, file)
+	if err := media.UpsertEmbedding(db, file, "m", []float32{0.5, -0.25, 1}, 1); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "out.db")
+	if _, err := buildExportDB(&Dependencies{DB: db}, out, []string{file}); err != nil {
+		t.Fatal(err)
+	}
+	exported, err := sql.Open("sqlite", out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer exported.Close()
+	var blob []byte
+	if err := exported.QueryRow(`SELECT vector FROM media_embedding`).Scan(&blob); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := embedvec.Decode(blob); err != nil || !slices.Equal(v, []float32{0.5, -0.25, 1}) {
+		t.Errorf("exported %v, %v", v, err)
 	}
 }

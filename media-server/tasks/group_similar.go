@@ -133,7 +133,7 @@ func groupSimilar(ctx context.Context, j *jobqueue.Job, q *jobqueue.Queue, say f
 // loadSimilarItems reads the model's vectors of every image in the library,
 // sorted by path so that a run is repeatable.
 func loadSimilarItems(ctx context.Context, db *sql.DB, model string) ([]similarItem, error) {
-	rows, err := db.QueryContext(ctx, `SELECT e.media_path, e.vector, COALESCE(m.width, 0), COALESCE(m.height, 0)
+	rows, err := db.QueryContext(ctx, `SELECT e.media_path, e.dim, e.vector, COALESCE(m.width, 0), COALESCE(m.height, 0)
 		FROM media_embedding e JOIN media m ON m.path = e.media_path WHERE e.model = ?`, model)
 	if err != nil {
 		return nil, err
@@ -143,14 +143,15 @@ func loadSimilarItems(ctx context.Context, db *sql.DB, model string) ([]similarI
 	var blob sql.RawBytes
 	for rows.Next() {
 		var it similarItem
+		var dim int
 		var w, h float64
-		if err := rows.Scan(&it.path, &blob, &w, &h); err != nil {
+		if err := rows.Scan(&it.path, &dim, &blob, &w, &h); err != nil {
 			return nil, err
 		}
 		if !mediaext.IsImage(it.path) {
 			continue
 		}
-		v, err := embedvec.Decode(blob)
+		v, err := embedvec.DecodeDim(blob, dim)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", it.path, err)
 		}

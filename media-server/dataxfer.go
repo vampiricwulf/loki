@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/stevecastle/shrike/embedvec"
 	"github.com/stevecastle/shrike/media"
 	"github.com/stevecastle/shrike/storage"
 )
@@ -332,6 +333,9 @@ func buildExportDB(deps *Dependencies, dbPath string, selected []string) (map[st
 		5); err != nil {
 		return nil, fmt.Errorf("embedding: %w", err)
 	}
+	if err := fullPrecision(tx); err != nil {
+		return nil, fmt.Errorf("embedding: %w", err)
+	}
 	if err := copyRelKeyed(src, tx, selected, relByPath,
 		`SELECT media_path, model, face_count, scanned_at FROM face_scan WHERE media_path IN (`,
 		`INSERT OR IGNORE INTO face_scan(media_path, model, face_count, scanned_at) VALUES(?,?,?,?)`,
@@ -450,6 +454,32 @@ func copyRows(src *sql.DB, tx *sql.Tx, query, insert string, ncol int) error {
 			return err
 		}
 		if _, err := tx.Exec(insert, vals...); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+// fullPrecision rewrites the vectors of a compact library in the format every
+// version reads.
+func fullPrecision(tx *sql.Tx) error {
+	rows, err := tx.Query(`SELECT rowid, dim, vector FROM media_embedding WHERE length(vector) = 2 * dim`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var dim int
+		var blob []byte
+		if err := rows.Scan(&id, &dim, &blob); err != nil {
+			return err
+		}
+		vec, err := embedvec.DecodeDim(blob, dim)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE media_embedding SET vector = ? WHERE rowid = ?`, embedvec.Encode(vec), id); err != nil {
 			return err
 		}
 	}
