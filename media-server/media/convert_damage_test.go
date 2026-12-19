@@ -30,3 +30,9 @@ func SetBeforeSync(t *testing.T, fn func()) {
 }
 
 func StartupTagIndexes() []string { return startupTagIndexes }
+
+// SetBetweenRenames runs fn while there is no library in its place.
+func SetBetweenRenames(t *testing.T, fn func()) {
+	betweenRenames = fn
+	t.Cleanup(func() { betweenRenames = nil })
+}

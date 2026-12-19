@@ -61,8 +61,8 @@ func CheckVersion(db *sql.DB) error {
 // beforeCheck lets a test damage the converted library.
 var beforeCheck func(ctx context.Context, c *sql.Conn) error
 
-// beforeSync and beforeSwap let a test do something at those moments.
-var beforeSync, beforeSwap func()
+// The others let a test do something at those moments.
+var beforeSync, beforeSwap, betweenRenames func()
 
 // ConvertLibrary makes the library in the file compact. progress is told each
 // step as it starts. After an error, or when ctx ends, the library is as it was.
@@ -120,10 +120,14 @@ func replaceLibrary(ctx context.Context, library, old, replacement string, resto
 		} else if now != compared {
 			return fmt.Errorf("the library was changed at the last moment: %w", ErrLibraryInUse)
 		}
+		if betweenRenames != nil {
+			betweenRenames()
+		}
 		return nil
 	})
-	// The new one is only worthless while the old one is in its place.
-	if err != nil && fileExists(library) {
+	// The new one is only worthless while the old one is in its place. A file
+	// with the library's name isn't enough: another program can have made it.
+	if err != nil && !errors.Is(err, errNotPutBack) {
 		_ = os.Remove(library + replacement)
 	}
 	return err
@@ -219,10 +223,16 @@ func swap(library, old, replacement string, check func(old string) error) error 
 		err = rename(replacement, library)
 	}
 	if err != nil {
-		return errors.Join(err, rename(old, library))
+		if backErr := rename(old, library); backErr != nil {
+			return fmt.Errorf("%w: it is %s now, and the converted one %s. Close all programs that use it, move what has its name (%s) away, and give one of them that name (%v)",
+				errNotPutBack, old, replacement, library, errors.Join(err, backErr))
+		}
+		return err
 	}
 	return nil
 }
+
+var errNotPutBack = errors.New("the library couldn't be put back in its place")
 
 // rename tries for a moment: a virus scanner or backup can hold a new file open.
 func rename(from, to string) error {

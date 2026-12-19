@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -376,5 +377,31 @@ func TestConvertCountsItsSteps(t *testing.T) {
 	var last, of int
 	if err := media.ConvertLibrary(context.Background(), filledLibrary(t), func(_ string, n, all int) { last, of = n, all }); err != nil || last != of {
 		t.Errorf("ended at %d of %d, %v", last, of, err)
+	}
+}
+
+// Between the two renames another program can open the library, find none and
+// make an empty one. Neither copy may be deleted then.
+func TestConvertKeepsBothWhenTheNameIsTaken(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("elsewhere a rename replaces a file that is open")
+	}
+	for name, run := range map[string]func(testing.TB, string) error{"convert": convert, "restore": restore} {
+		t.Run(name, func(t *testing.T) {
+			file := filledLibrary(t)
+			if name == "restore" {
+				file = compactLibrary(t)
+			}
+			media.SetBetweenRenames(t, func() {
+				exec(t, openFile(t, file), `CREATE TABLE IF NOT EXISTS mine (x)`)
+			})
+			err := run(t, file)
+			if err == nil || !strings.Contains(err.Error(), file+".compact") || !strings.Contains(err.Error(), file+media.BackupSuffix) {
+				t.Errorf("the error doesn't name the files: %v", err)
+			}
+			if !exists(file+".compact") || !exists(file+media.BackupSuffix) {
+				t.Error("a copy is gone")
+			}
+		})
 	}
 }
