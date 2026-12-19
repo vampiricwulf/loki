@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"testing"
 
@@ -74,5 +75,27 @@ func TestConcurrentReadThenWriteTransactionsAllSucceed(t *testing.T) {
 	var v int
 	if err := db.QueryRow(`SELECT v FROM n`).Scan(&v); err != nil || v != writers*rounds {
 		t.Fatalf("counted %d (%v), want %d", v, err, writers*rounds)
+	}
+}
+
+// The viewer and the server write to one WAL database. SQLite before 3.51.3 can
+// corrupt it when two connections write or checkpoint at the same instant
+// (https://www.sqlite.org/wal.html, the WAL-reset bug).
+func TestSQLiteHasTheWALResetFix(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var version string
+	if err := db.QueryRow(`SELECT sqlite_version()`).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	var major, minor, patch int
+	if _, err := fmt.Sscanf(version, "%d.%d.%d", &major, &minor, &patch); err != nil {
+		t.Fatal(err)
+	}
+	if major*1000000+minor*1000+patch < 3051003 {
+		t.Fatalf("SQLite %s, want 3.51.3 or later", version)
 	}
 }
