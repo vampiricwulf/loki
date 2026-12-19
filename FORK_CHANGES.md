@@ -379,8 +379,8 @@ SQLite lets one connection write at a time. The server waited 5 seconds for its 
 
 About the versions:
 
-- `modernc.org/sqlite` v1.58.0 is the newest that builds with Go 1.25, which `release.yml` uses. v1.60.1 and later ask for Go 1.26.
-- `sqlite3` 6.0.1 keeps the same API, background queries and `interrupt()`. Its repository is archived, so it won't get further updates. SQLite withdrew 3.52.0 and moved its features to 3.53.0, but its `wal.c` is identical to the fixed one in 3.51.3.
+- `modernc.org/sqlite` v1.58.0 builds with Go 1.25, which `release.yml` uses. v1.60.0 and later ask for Go 1.26, and v1.59.0 has the same SQLite.
+- `sqlite3` 6.0.1 keeps the same API, background queries and `interrupt()`. Its repository is archived, so it won't get further updates. SQLite [withdrew 3.52.0](https://www.sqlite.org/news.html) because some new features were not fully compatible with earlier releases. The case it names is an index on an expression, or on a virtual computed column, that gives a floating-point number, and the library has no such index. Its `wal.c` is identical to the fixed one in 3.51.3.
 - `sqlite3` 6.0.1 asks for Node 20.17 or later, and `release.yml` installs Node 18. Installing it with Node 18 was not tried.
 
 ## 14. Tag thumbnails don't wait for tag counts
