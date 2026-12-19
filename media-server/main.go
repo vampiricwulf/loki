@@ -28,6 +28,7 @@ import (
 	"github.com/stevecastle/shrike/auth"
 	"github.com/stevecastle/shrike/deps/bundled"
 	"github.com/stevecastle/shrike/deps/models"
+	"github.com/stevecastle/shrike/dbqueue"
 	"github.com/stevecastle/shrike/heic"
 	"github.com/stevecastle/shrike/jobqueue"
 	"github.com/stevecastle/shrike/media"
@@ -131,7 +132,7 @@ func switchDatabase(newDBPath string) error {
 	}
 
 	// Open and ping the new DB first to validate
-	newDB, err := sql.Open("sqlite", sqliteDSN(newDBPath))
+	newDB, err := dbqueue.Open(sqliteDSN(newDBPath))
 	if err != nil {
 		return fmt.Errorf("failed to open new database: %v", err)
 	}
@@ -231,7 +232,7 @@ func initDB() (*sql.DB, error) {
 		return nil, fmt.Errorf("failed to create database directory: %v", err)
 	}
 
-	db, err := sql.Open("sqlite", sqliteDSN(dbPath))
+	db, err := dbqueue.Open(sqliteDSN(dbPath))
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %v", err)
 	}
