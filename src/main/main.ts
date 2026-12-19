@@ -522,7 +522,9 @@ ipcMain.handle('load-db', async (event, args) => {
   // Lazy import database implementation to reduce cold-start cost
   const dbModule = await import('./database');
   const { retryAsync, isDatabaseLockedError } = await import('./db-retry');
+  const { finishSwitch, NewerLibraryError } = await import('./compact');
   markLaunch('db-module-loaded');
+  finishSwitch(dbPath);
 
   // The Go media-server can hold a write lock on the same dream.sqlite while
   // the app starts. busy_timeout (set in Database) waits each attempt out;
@@ -577,6 +579,8 @@ ipcMain.handle('load-db', async (event, args) => {
   } catch (err) {
     // Surface to the renderer (onError -> manualSetup) and record why.
     logEvent({ scope: 'ipc:load-db', message: 'load-db failed', data: { dbPath }, error: err });
+    if (err instanceof NewerLibraryError)
+      dialog.showErrorBox('This library can\'t be opened', err.message);
     throw err;
   }
   logEvent({ level: 'info', scope: 'ipc:load-db', message: 'load-db ready', data: { dbPath } });

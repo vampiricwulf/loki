@@ -17,7 +17,7 @@ import {
   getTagCount,
   renameTag,
 } from '../main/taxonomy';
-import { searchSQL } from '../main/compact';
+import { finishSwitch, NewerLibraryError, searchSQL } from '../main/compact';
 import { buildMediaQuery, FilteringMode } from '../main/query-sql';
 import type { Predicate } from '../renderer/query/types';
 
@@ -213,4 +213,39 @@ test('searches and counts give the same on both layouts', async () => {
   );
   expect(answers[1]).toEqual(answers[0]);
   expect(answers[0].slice(0, 3)).toEqual([3, 2, 1]);
+});
+
+test('a library of a newer version is refused', async () => {
+  const db = new Database(':memory:');
+  await db.ready;
+  await db.run('PRAGMA user_version = 2');
+  await expect(initDB(db)).rejects.toThrow(NewerLibraryError);
+  expect(await db.all('SELECT name FROM sqlite_master')).toEqual([]);
+  await db.close();
+});
+
+test('an interrupted switch is finished, and nothing else renamed', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'switch-'));
+  const library = path.join(dir, 'media.db');
+  try {
+    finishSwitch(library);
+    fs.writeFileSync(`${library}.compact`, 'new');
+    finishSwitch(library);
+    expect(fs.existsSync(library)).toBe(false);
+    fs.writeFileSync(`${library}.before-compact`, 'old');
+    finishSwitch(library);
+    expect(fs.readFileSync(library, 'utf8')).toBe('new');
+    // Only the old one is left.
+    fs.rmSync(library);
+    fs.writeFileSync(`${library}.before-compact`, 'old');
+    finishSwitch(library);
+    expect(fs.readFileSync(library, 'utf8')).toBe('old');
+    fs.writeFileSync(library, 'new');
+    fs.writeFileSync(`${library}.before-compact`, 'old');
+    fs.writeFileSync(`${library}.compact`, 'newer');
+    finishSwitch(library);
+    expect(fs.readFileSync(library, 'utf8')).toBe('new');
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
 });

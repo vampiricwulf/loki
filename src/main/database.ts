@@ -1,5 +1,6 @@
 import * as sqlite3 from 'sqlite3';
 import { logQuery } from './queryLog';
+import { checkLibraryVersion } from './compact';
 import { ensureSearchIndexes } from './search-indexes';
 
 // High-resolution timer that works in Node and Electron without depending on
@@ -235,6 +236,7 @@ export class PreparedStatement {
 
 export async function initDB(db: Database) {
   if (!db) return;
+  await checkLibraryVersion(db);
 
   // Create category table first (referenced by other tables)
   await db.run(`CREATE TABLE IF NOT EXISTS category (
