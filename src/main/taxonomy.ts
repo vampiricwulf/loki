@@ -245,7 +245,8 @@ const createAssignment =
     // transient SQLITE_BUSY locks — the Go media-server writes to the same
     // dream.sqlite, and tagging must survive its lock windows rather than
     // asking the user to try again. Safe to retry: the inserts are
-    // ON CONFLICT DO NOTHING, so a replay is idempotent.
+    // INSERT OR IGNORE, so a replay is idempotent. (Not ON CONFLICT: a compact
+    // library has a view there, which can't have one.)
     await retryAsync(
       async () => {
         const results = await db.get(
@@ -255,7 +256,7 @@ const createAssignment =
         let newWeight = results.count;
         await db.withTransaction(async () => {
           const insertStatement = await db.prepare(
-            `INSERT INTO media_tag_by_category (media_path, tag_label, category_label, weight, time_stamp, created_at) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT(media_path, tag_label, category_label, time_stamp) DO NOTHING`
+            `INSERT OR IGNORE INTO media_tag_by_category (media_path, tag_label, category_label, weight, time_stamp, created_at) VALUES ($1, $2, $3, $4, $5, $6)`
           );
           try {
             for (const mediaPath of mediaPaths) {

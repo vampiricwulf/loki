@@ -1,4 +1,5 @@
 import { Database } from './database';
+import { isCompact } from './compact';
 import path from 'path';
 import crypto from 'crypto';
 import * as clipboard from './clipboard';
@@ -797,9 +798,26 @@ const moveMedia =
       }
     }
 
+    const compact = await isCompact(db);
     try {
       await db.withTransaction(async () => {
+        let compactTags = 0;
+        if (compact) {
+          // Tags belong to the file's number there and move with its row.
+          const where = matchClause('media_path', from, prefix);
+          const tags = await db.get(
+            `SELECT COUNT(*) AS n FROM media_tag_by_category WHERE ${where.where}`,
+            where.args,
+            'moveMedia:countTags'
+          );
+          compactTags = tags?.n ?? 0;
+        }
         for (const { table, column } of MOVABLE_PATH_COLUMNS) {
+          if (compact && table === 'media_tag_by_category') {
+            result.rows[`${table}.${column}`] = compactTags;
+            result.total += compactTags;
+            continue;
+          }
           // A viewer-only library has no face/embedding tables; skipping is
           // correct, and the absent key tells the caller it was skipped.
           if (!present.get(table)) continue;
@@ -849,7 +867,7 @@ export interface ForgetMediaResult {
 
 async function tableExists(db: Database, name: string): Promise<boolean> {
   const row = await db.get(
-    `SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?`,
+    `SELECT 1 AS present FROM sqlite_master WHERE type IN ('table', 'view') AND name = ?`,
     [name],
     'forgetMedia:tableExists'
   );
@@ -880,12 +898,18 @@ export async function eraseMediaReferences(
     );
 
   await db.withTransaction(async () => {
-    const tags = await db.run(
+    // Counted first: a compact library's view never reports changed rows.
+    const tags = await db.get(
+      'SELECT COUNT(*) AS n FROM media_tag_by_category WHERE media_path = ?',
+      [filePath],
+      'forgetMedia:countTags'
+    );
+    result.tags = tags?.n ?? 0;
+    await db.run(
       'DELETE FROM media_tag_by_category WHERE media_path = ?',
       [filePath],
       'forgetMedia:tags'
     );
-    result.tags = tags.changes;
 
     if (hasEmbeddings) {
       const embeddings = await db.run(
@@ -1473,9 +1497,8 @@ const importFiles =
     // Apply tags if provided
     if (tags.length > 0 && imported.length > 0) {
       const insertStmt = await db.prepare(
-        `INSERT INTO media_tag_by_category (media_path, tag_label, category_label, weight, time_stamp, created_at)
-         VALUES (?, ?, ?, ?, 0, ?)
-         ON CONFLICT(media_path, tag_label, category_label, time_stamp) DO NOTHING`
+        `INSERT OR IGNORE INTO media_tag_by_category (media_path, tag_label, category_label, weight, time_stamp, created_at)
+         VALUES (?, ?, ?, ?, 0, ?)`
       );
       try {
         await db.withTransaction(async () => {

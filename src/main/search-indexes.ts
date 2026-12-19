@@ -2,11 +2,15 @@
 // visits the rows. Mirror of media-server/media/search_indexes.go, where the
 // reasoning lives.
 import type { Database } from './database';
+import { isCompact } from './compact';
 
 type Connection = Pick<Database, 'get' | 'run'>;
 
+const MEDIA_INDEX =
+  'CREATE INDEX IF NOT EXISTS idx_media_list ON media(path, elo, height, width, mtime, battles)';
+
 const SEARCH_INDEXES = [
-  'CREATE INDEX IF NOT EXISTS idx_media_list ON media(path, elo, height, width, mtime, battles)',
+  MEDIA_INDEX,
   'CREATE INDEX IF NOT EXISTS idx_mtbc_tag_files ON media_tag_by_category(tag_label, media_path, weight, time_stamp, created_at)',
 ];
 
@@ -27,6 +31,12 @@ const STARTUP_MEDIA_LIMIT = 200_000;
 
 /** Creates a small library's missing search indexes and drops redundant ones. */
 export async function ensureSearchIndexes(db: Connection): Promise<void> {
+  // A compact library's tag table is a view, which can't have indexes; the
+  // tables behind it come with theirs.
+  if (await isCompact(db)) {
+    await db.run(MEDIA_INDEX);
+    return;
+  }
   // The highest rowid stands in for a count, which would read the table.
   const last = await db.get(
     'SELECT (SELECT MAX(rowid) FROM media_tag_by_category) AS tags, (SELECT MAX(rowid) FROM media) AS files'

@@ -3,7 +3,9 @@ package media
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -250,5 +252,23 @@ func TestInitializeSchemaLeavesCompactAlone(t *testing.T) {
 		if got, err := IsCompact(db); err != nil || got != compact {
 			t.Errorf("IsCompact = %v, %v; want %v", got, err, compact)
 		}
+	}
+}
+
+// The viewer's tests make compact libraries from this file.
+func TestCompactSchemaFile(t *testing.T) {
+	const file = "../testdata/compact-schema.json"
+	want, err := json.MarshalIndent(append(compactSchema, fmt.Sprintf("PRAGMA user_version = %d", CompactVersion)), "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.Getenv("UPDATE_GOLDEN") != "" {
+		if err := os.WriteFile(file, append(want, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := os.ReadFile(file)
+	if err != nil || strings.ReplaceAll(string(got), "\r\n", "\n") != string(want)+"\n" {
+		t.Errorf("%s is out of date (%v): run this test with UPDATE_GOLDEN=1", file, err)
 	}
 }
