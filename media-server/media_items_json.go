@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"log"
+	"math"
 	"net/http"
 	"sort"
+	"strconv"
 )
 
 // mediaItemJSON is one library item as the renderer's Item type expects it:
@@ -26,6 +28,53 @@ type mediaItemJSON struct {
 	TagLabel  *string  `json:"tagLabel,omitempty"`
 	TimeStamp *float64 `json:"timeStamp,omitempty"`
 	Score     *float32 `json:"score,omitempty"`
+}
+
+// appendJSON writes what json.Marshal does. A result has hundreds of thousands
+// of items, and going through reflection for each took longer than finding them.
+func (it *mediaItemJSON) appendJSON(b []byte) []byte {
+	b = appendJSONString(append(b, `{"path":`...), it.Path)
+	b = strconv.AppendInt(append(b, `,"mtimeMs":`...), it.MtimeMs, 10)
+	float := func(name string, v *float64) {
+		if v != nil && !math.IsNaN(*v) && !math.IsInf(*v, 0) {
+			b = strconv.AppendFloat(append(b, name...), *v, 'g', -1, 64)
+		}
+	}
+	integer := func(name string, v *int64) {
+		if v != nil {
+			b = strconv.AppendInt(append(b, name...), *v, 10)
+		}
+	}
+	float(`,"elo":`, it.Elo)
+	integer(`,"battles":`, it.Battles)
+	integer(`,"height":`, it.Height)
+	integer(`,"width":`, it.Width)
+	float(`,"weight":`, it.Weight)
+	if it.TagLabel != nil {
+		b = appendJSONString(append(b, `,"tagLabel":`...), *it.TagLabel)
+	}
+	float(`,"timeStamp":`, it.TimeStamp)
+	if it.Score != nil {
+		b = strconv.AppendFloat(append(b, `,"score":`...), float64(*it.Score), 'g', -1, 32)
+	}
+	return append(b, '}')
+}
+
+func appendJSONString(b []byte, s string) []byte {
+	start := len(b)
+	b = append(b, '"')
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < 0x20 || c >= 0x80 {
+			quoted, _ := json.Marshal(s) // a string always marshals
+			return append(b[:start], quoted...)
+		}
+		if c == '"' || c == '\\' {
+			b = append(b, '\\')
+		}
+		b = append(b, c)
+	}
+	return append(b, '"')
 }
 
 func nullF(v sql.NullFloat64) *float64 {
@@ -105,7 +154,6 @@ func sortMediaItemsByScore(items []mediaItemJSON, scoreByPath map[string]float32
 type mediaArrayWriter struct {
 	w         http.ResponseWriter
 	buf       bytes.Buffer
-	enc       *json.Encoder
 	n         int
 	committed bool
 }
@@ -114,7 +162,6 @@ const mediaArrayChunk = 256 << 10
 
 func newMediaArrayWriter(w http.ResponseWriter) *mediaArrayWriter {
 	aw := &mediaArrayWriter{w: w}
-	aw.enc = json.NewEncoder(&aw.buf)
 	aw.buf.WriteByte('[')
 	return aw
 }
@@ -124,9 +171,7 @@ func (aw *mediaArrayWriter) add(it *mediaItemJSON) error {
 		aw.buf.WriteByte(',')
 	}
 	aw.n++
-	if err := aw.enc.Encode(it); err != nil {
-		return err
-	}
+	aw.buf.Write(it.appendJSON(aw.buf.AvailableBuffer()))
 	if aw.buf.Len() >= mediaArrayChunk {
 		return aw.flush()
 	}

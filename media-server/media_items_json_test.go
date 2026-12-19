@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -90,5 +91,32 @@ func TestMediaHandlerEmptyResultIsArray(t *testing.T) {
 	rr := postJSON(lokiMediaHandler(deps), mediaRequest{Tags: []string{"no-such-tag"}, Mode: "EXCLUSIVE"})
 	if got := strings.TrimSpace(rr.Body.String()); got != "[]" {
 		t.Fatalf("empty result = %q, want []", got)
+	}
+}
+
+// The hand-written encoder reads back as what json.Marshal writes.
+func TestMediaItemAppendJSON(t *testing.T) {
+	f, n, score := 0.1, int64(-3), float32(0.987654)
+	label := "2b \"(nier)\" <é>"
+	for _, it := range []mediaItemJSON{
+		{},
+		{Path: `C:\Pics\a "b".jpg`, MtimeMs: 1700000000000, Elo: &f, Battles: &n, Height: &n, Width: &n, Weight: &f, TagLabel: &label, TimeStamp: &f, Score: &score},
+		{Path: "/tab\t/Ünï/\xff\u2028.jpg"},
+	} {
+		want, err := json.Marshal(it)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var a, b any
+		if err := json.Unmarshal(want, &a); err != nil {
+			t.Fatal(err)
+		}
+		got := it.appendJSON(nil)
+		if err := json.Unmarshal(got, &b); err != nil {
+			t.Fatalf("%v in %s", err, got)
+		}
+		if !reflect.DeepEqual(a, b) {
+			t.Errorf("got %s\nwant %s", got, want)
+		}
 	}
 }
