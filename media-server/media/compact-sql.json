@@ -1,0 +1,20 @@
+[
+  ["SELECT COUNT\\(\\*\\) AS count FROM media_tag_by_category WHERE tag_label = (\\S+)", "SELECT COALESCE(SUM(assignments), 0) AS count FROM tag_key WHERE label = $1"],
+  ["COUNT\\(DISTINCT media_path\\)( AS count)? FROM media_tag_by_category WHERE tag_label =", "COUNT(DISTINCT file_id)$1 FROM tag_key JOIN file_tag ON tag_id = tag_key.id WHERE label ="],
+  ["COUNT\\(DISTINCT media_path\\)( AS count)? FROM media_tag_by_category WHERE category_label =", "COUNT(DISTINCT file_id)$1 FROM tag_key JOIN file_tag ON tag_id = tag_key.id WHERE category ="],
+  ["COUNT\\(DISTINCT media_path\\) FROM media_tag_by_category WHERE \\(tag_label IN \\(([^()]*)\\) OR \\(category_label = \\? AND tag_label NOT IN \\(([^()]*)\\)\\)\\)", "COUNT(DISTINCT file_id) FROM file_tag WHERE tag_id IN (SELECT id FROM tag_key WHERE label IN ($1) OR (category = ? AND label NOT IN ($2)))"],
+  ["COUNT\\(DISTINCT m\\.media_path\\) FROM tag t LEFT JOIN media_tag_by_category m ON m\\.tag_label = t\\.label", "COUNT(DISTINCT m.file_id) FROM tag t LEFT JOIN tag_key k ON k.label = t.label LEFT JOIN file_tag m ON m.tag_id = k.id"],
+  ["SELECT COUNT\\(\\*\\) FROM \\(SELECT DISTINCT media_path FROM media_tag_by_category\\) t JOIN media m ON m\\.path = t\\.media_path", "SELECT COUNT(*) FROM media m WHERE EXISTS (SELECT 1 FROM file_tag t WHERE t.file_id = m.id)"],
+  ["mtcw\\.media_path AS path", "media.path AS path"],
+  ["mtcw\\.tag_label AS tag_label", "mtck.label AS tag_label"],
+  [" FROM media_tag_by_category mtcw LEFT JOIN media ON media\\.path = mtcw\\.media_path", " FROM tag_key mtck JOIN file_tag mtcw ON mtcw.tag_id = mtck.id JOIN media ON media.id = mtcw.file_id"],
+  ["LEFT JOIN media_tag_by_category mtcw ON mtcw\\.media_path = media\\.path AND mtcw\\.tag_label = \\?", "LEFT JOIN file_tag mtcw ON mtcw.file_id = media.id AND mtcw.tag_id IN (SELECT id FROM tag_key WHERE label = ?) LEFT JOIN tag_key mtck ON mtck.id = mtcw.tag_id"],
+  ["mtcw\\.tag_label (=|IN)", "mtck.label $1"],
+  ["GROUP BY mtcw\\.media_path", "GROUP BY media.id"],
+  ["FROM media_tag_by_category (mtb?c) WHERE mtb?c\\.media_path = (\\w+)\\.path AND mtb?c\\.tag_label (\\S+|NOT LIKE) \\?", "FROM file_tag $1 WHERE $1.file_id = $2.id AND $1.tag_id IN (SELECT id FROM tag_key WHERE label $3 ?)"],
+  ["FROM media_tag_by_category (mtb?c) WHERE mtb?c\\.media_path = (\\w+)\\.path AND mtb?c\\.category_label (\\S+|NOT LIKE) \\?", "FROM file_tag $1 WHERE $1.file_id = $2.id AND $1.tag_id IN (SELECT id FROM tag_key WHERE category $3 ?)"],
+  ["FROM media_tag_by_category (mtb?c) WHERE mtb?c\\.media_path = (\\w+)\\.path\\)", "FROM file_tag $1 WHERE $1.file_id = $2.id)"],
+  ["(\\w+)\\.path IN \\(SELECT media_path FROM media_tag_by_category WHERE (media_path IS NOT NULL AND )?tag_label (=|IN)", "$1.id IN (SELECT file_id FROM tag_key JOIN file_tag ON tag_id = tag_key.id WHERE tag_key.label $3"],
+  ["SELECT DISTINCT media_path FROM media_tag_by_category WHERE category_label (=|IN)", "SELECT DISTINCT file_id FROM tag_key JOIN file_tag ON tag_id = tag_key.id WHERE category $1"],
+  ["JOIN media ON media\\.path = cat\\.media_path", "JOIN media ON media.id = cat.file_id"]
+]

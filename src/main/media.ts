@@ -1,5 +1,5 @@
 import { Database } from './database';
-import { isCompact } from './compact';
+import { isCompact, searchSQL } from './compact';
 import path from 'path';
 import crypto from 'crypto';
 import * as clipboard from './clipboard';
@@ -329,7 +329,7 @@ const loadMediaByDescriptionSearch =
 
     try {
       const mediaRows = await db.all(
-        sql,
+        await searchSQL(db, sql),
         params,
         'loadMediaByDescriptionSearch'
       );
@@ -358,7 +358,12 @@ const loadMediaByQuery =
     try {
       // The window's own interruptible lane (latest-wins), not the shared
       // connection — see media-query-lanes.ts.
-      const mediaRows = await runMediaQuery(event.sender, db, sql, params);
+      const mediaRows = await runMediaQuery(
+        event.sender,
+        db,
+        await searchSQL(db, sql),
+        params
+      );
       if (!Array.isArray(mediaRows)) return mediaRows; // QUERY_CANCELLED
       const library = mediaRows.map((m: any) => ({
         path: m.path,

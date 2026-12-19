@@ -452,7 +452,7 @@ func GetRandomItems(db *sql.DB, offset, limit int, searchQuery string, seed int6
 	// a fixed input order — mirroring the unfiltered sampler in
 	// random_sampler.go — produces a stable session-wide permutation that the
 	// client can paginate without overlap.
-	pathQuery := `SELECT m.path FROM media m ` + whereClause + ` ORDER BY m.path`
+	pathQuery := SearchSQL(db, `SELECT m.path FROM media m `+whereClause+` ORDER BY m.path`)
 	stopPaths := querylog.Start("GetRandomItems.filtered.paths", pathQuery, args)
 	pathRows, err := db.Query(pathQuery, args...)
 	if err != nil {
@@ -703,7 +703,7 @@ func getRandomItemsFilteredSQL(db *sql.DB, whereClause string, args []interface{
 	innerArgs := append([]interface{}{}, args...)
 	innerArgs = append(innerArgs, limit+1, offset)
 
-	query := `SELECT m.path, m.description, m.size, m.hash, m.width, m.height, m.mtime FROM media m WHERE m.path IN (` + innerQuery + `)`
+	query := SearchSQL(db, `SELECT m.path, m.description, m.size, m.hash, m.width, m.height, m.mtime FROM media m WHERE m.path IN (`+innerQuery+`)`)
 
 	stop := querylog.Start("GetRandomItems.duplicates", query, innerArgs)
 	rows, err := db.Query(query, innerArgs...)
@@ -782,7 +782,7 @@ func getRandomItemsWithExistenceFilter(db *sql.DB, baseQuery, whereClause string
 		var args []interface{}
 
 		// whereClause should always be non-empty here since GetRandomItems adds the has-tags filter
-		query = baseQuery + " " + whereClause + orderBy + limitClause
+		query = SearchSQL(db, baseQuery+" "+whereClause+orderBy+limitClause)
 		args = append(whereArgs, batchSize)
 
 		stop := querylog.Start("getRandomItemsWithExistenceFilter", query, args)
@@ -918,7 +918,7 @@ func GetItems(db *sql.DB, offset, limit int, searchQuery string) ([]MediaItem, i
 	}
 
 	// Calculate total count for standard queries
-	countQuery := "SELECT COUNT(*) FROM media m " + whereClause
+	countQuery := SearchSQL(db, "SELECT COUNT(*) FROM media m "+whereClause)
 	var totalCount int
 	stopCount := querylog.Start("GetItems.count", countQuery, args)
 	if err := db.QueryRow(countQuery, args...).Scan(&totalCount); err != nil {
@@ -934,7 +934,7 @@ func GetItems(db *sql.DB, offset, limit int, searchQuery string) ([]MediaItem, i
 	var query string
 
 	// Construct full query
-	query = baseQuery + " " + whereClause + orderBy + limitClause
+	query = SearchSQL(db, baseQuery+" "+whereClause+orderBy+limitClause)
 	// Copy args for the main query since we used them for count query
 	queryArgs := append([]interface{}{}, args...)
 	queryArgs = append(queryArgs, limit+1, offset)
@@ -1061,7 +1061,7 @@ func getItemsWithExistenceFilter(db *sql.DB, baseQuery, whereClause string, wher
 		var args []interface{}
 
 		if whereClause != "" {
-			query = baseQuery + " " + whereClause + orderBy + limitClause
+			query = SearchSQL(db, baseQuery+" "+whereClause+orderBy+limitClause)
 			args = append(whereArgs, batchSize, dbOffset)
 		} else {
 			query = baseQuery + orderBy + limitClause
@@ -2067,7 +2067,7 @@ func GetPathsByQuery(db *sql.DB, searchQuery string) ([]string, error) {
 	var query string
 
 	if whereClause != "" {
-		query = baseQuery + " " + whereClause + orderBy
+		query = SearchSQL(db, baseQuery+" "+whereClause+orderBy)
 	} else {
 		query = baseQuery + orderBy
 	}

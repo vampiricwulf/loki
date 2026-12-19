@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"net/http"
 	"strings"
+
+	"github.com/stevecastle/shrike/media"
 )
 
 // -----------------------------------------------------------------------------
@@ -117,6 +119,9 @@ func mediaRatingHandler(deps *Dependencies) http.HandlerFunc {
 	}
 }
 
+const tagsListSQL = `SELECT t.label, COALESCE(t.category_label, ''), COALESCE(t.weight, 0), COUNT(DISTINCT m.media_path)
+	FROM tag t LEFT JOIN media_tag_by_category m ON m.tag_label = t.label`
+
 // tagsListHandler returns every tag with its category, weight, and usage count
 // (distinct media). ?category= filters to one category.
 func tagsListHandler(deps *Dependencies) http.HandlerFunc {
@@ -125,11 +130,7 @@ func tagsListHandler(deps *Dependencies) http.HandlerFunc {
 			httpError(w, "use GET", http.StatusMethodNotAllowed)
 			return
 		}
-		query := `
-			SELECT t.label, COALESCE(t.category_label, ''), COALESCE(t.weight, 0),
-			       COUNT(DISTINCT m.media_path)
-			FROM tag t
-			LEFT JOIN media_tag_by_category m ON m.tag_label = t.label`
+		query := tagsListSQL
 		var args []any
 		if category := r.URL.Query().Get("category"); category != "" {
 			query += ` WHERE t.category_label = ?`
@@ -137,7 +138,7 @@ func tagsListHandler(deps *Dependencies) http.HandlerFunc {
 		}
 		query += ` GROUP BY t.label ORDER BY COALESCE(t.category_label, ''), t.label`
 
-		rows, err := deps.DB.Query(query, args...)
+		rows, err := deps.DB.Query(media.SearchSQL(deps.DB, query), args...)
 		if err != nil {
 			httpError(w, err.Error(), http.StatusInternalServerError)
 			return

@@ -489,7 +489,7 @@ func resolveFilterPaths(deps *Dependencies, preds []Predicate, mode string) (tas
 		sqlPreds = append(sqlPreds, p)
 	}
 	querySQL, params := BuildMediaQuery(sqlPreds, mode)
-	rows, err := deps.DB.Query(querySQL, params...)
+	rows, err := deps.DB.Query(media.SearchSQL(deps.DB, querySQL), params...)
 	if err != nil {
 		return nil, err
 	}
@@ -711,7 +711,7 @@ func lokiMediaQueryHandler(deps *Dependencies) http.HandlerFunc {
 		querySQL, params := BuildMediaQuery(req.Predicates, req.Mode)
 		// QueryContext: a superseded query (the user edited a chip) stops
 		// scanning when its client goes away instead of running to the end.
-		rows, err := deps.DB.QueryContext(r.Context(), querySQL, params...)
+		rows, err := deps.DB.QueryContext(r.Context(), media.SearchSQL(deps.DB, querySQL), params...)
 		if err != nil {
 			httpError(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -1898,6 +1898,12 @@ func lokiTagPreviewHandler(deps *Dependencies) http.HandlerFunc {
 	}
 }
 
+const (
+	tagCountSQL            = `SELECT COUNT(DISTINCT media_path) FROM media_tag_by_category WHERE tag_label = ?`
+	categoryCountSQL       = `SELECT COUNT(DISTINCT media_path) FROM media_tag_by_category WHERE category_label = ?`
+	categoryCountCappedSQL = `SELECT COUNT(*) FROM (SELECT DISTINCT media_path FROM media_tag_by_category WHERE category_label = ? LIMIT ?)`
+)
+
 func lokiTagCountHandler(deps *Dependencies) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req labelRequest
@@ -1906,9 +1912,7 @@ func lokiTagCountHandler(deps *Dependencies) http.HandlerFunc {
 			return
 		}
 		var count int
-		deps.DB.QueryRow(`
-			SELECT COUNT(DISTINCT media_path) FROM media_tag_by_category
-			WHERE tag_label = ?`, req.Label).Scan(&count)
+		deps.DB.QueryRow(media.SearchSQL(deps.DB, tagCountSQL), req.Label).Scan(&count)
 		writeJSON(w, map[string]int{"count": count})
 	}
 }
@@ -1922,11 +1926,9 @@ func lokiCategoryCountHandler(deps *Dependencies) http.HandlerFunc {
 		// category. The SPA's suggestion badge passes a cap so the count stops
 		// early; callers that need the exact count (lokictl) omit it.
 		if cap, err := strconv.Atoi(r.URL.Query().Get("cap")); err == nil && cap > 0 {
-			deps.DB.QueryRow(`SELECT COUNT(*) FROM (
-				SELECT DISTINCT media_path FROM media_tag_by_category
-				WHERE category_label = ? LIMIT ?)`, category, cap).Scan(&count)
+			deps.DB.QueryRow(media.SearchSQL(deps.DB, categoryCountCappedSQL), category, cap).Scan(&count)
 		} else {
-			deps.DB.QueryRow(`SELECT COUNT(DISTINCT media_path) FROM media_tag_by_category WHERE category_label = ?`, category).Scan(&count)
+			deps.DB.QueryRow(media.SearchSQL(deps.DB, categoryCountSQL), category).Scan(&count)
 		}
 		writeJSON(w, count)
 	}
@@ -2065,6 +2067,8 @@ func lokiUpdateCategoryThumbnailShapeHandler(deps *Dependencies) http.HandlerFun
 const categoryAssignmentsWhere = `(tag_label IN (SELECT label FROM tag WHERE category_label = ?)
 	OR (category_label = ? AND tag_label NOT IN (SELECT label FROM tag)))`
 
+const categoryImpactSQL = `SELECT COUNT(*), COUNT(DISTINCT media_path) FROM media_tag_by_category WHERE ` + categoryAssignmentsWhere
+
 // categoryImpact is what deleting a category removes.
 type categoryImpact struct {
 	Label       string `json:"label"`
@@ -2090,7 +2094,7 @@ func readCategoryImpact(q interface {
 	if err := q.QueryRow("SELECT COUNT(*) FROM tag_group WHERE category_label = ?", label).Scan(&im.Groups); err != nil {
 		return im, err
 	}
-	if err := q.QueryRow("SELECT COUNT(*), COUNT(DISTINCT media_path) FROM media_tag_by_category WHERE "+categoryAssignmentsWhere,
+	if err := q.QueryRow(media.SearchSQL(q, categoryImpactSQL),
 		label, label).Scan(&im.Assignments, &im.Media); err != nil {
 		return im, err
 	}

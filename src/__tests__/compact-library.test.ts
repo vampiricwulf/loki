@@ -13,8 +13,13 @@ import { forgetMedia, importFiles, moveMedia } from '../main/media';
 import {
   createAssignment,
   deleteAssignment,
+  getCategoryCount,
+  getTagCount,
   renameTag,
 } from '../main/taxonomy';
+import { searchSQL } from '../main/compact';
+import { buildMediaQuery, FilteringMode } from '../main/query-sql';
+import type { Predicate } from '../renderer/query/types';
 
 const schema: string[] = JSON.parse(
   fs.readFileSync(
@@ -72,6 +77,13 @@ describe.each([
         `SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'idx_media_list'`
       )
     ).toEqual({ n: 1 });
+  });
+
+  test('asks for the layout once', async () => {
+    const get = jest.spyOn(db, 'get');
+    await searchSQL(db, 'SELECT 1');
+    await searchSQL(db, 'SELECT 1');
+    expect(get).not.toHaveBeenCalled();
   });
 
   test('tagging, again at a moment, and removing', async () => {
@@ -134,4 +146,71 @@ describe.each([
       fs.rmSync(dir, { recursive: true });
     }
   });
+});
+
+// Every kind of search, on the same files in both layouts. The random searches
+// are in media-server/media_query_compact_test.go; both programs use the same
+// rewrites.
+test('searches and counts give the same on both layouts', async () => {
+  jest.spyOn(console, 'log').mockImplementation(() => undefined);
+  const is = (type: Predicate['type'], value: string, more = {}) =>
+    ({ type, value, exclude: false, ...more } as Predicate);
+  const not = (type: Predicate['type'], value: string) =>
+    is(type, value, { exclude: true });
+  const any = (type: Predicate['type'], value: string) =>
+    is(type, value, { any: true });
+  const or = (type: Predicate['type'], value: string) =>
+    is(type, value, { join: 'OR' });
+  const searches: [FilteringMode, Predicate[]][] = [
+    ['LINE', []],
+    ['AND', [is('tag', 'cat')]],
+    ['AND', [is('tag', 'cat'), is('tag', 'dog')]],
+    ['AND', [is('tag', 'cat'), not('category', 'Other')]],
+    ['AND', [is('category', 'Other'), not('tag', 'cat')]],
+    ['AND', [not('tag', 'cat')]],
+    ['OR', [is('tag', 'cat'), or('tag', 'dog')]],
+    ['OR', [is('category', 'General'), or('category', 'Other')]],
+    ['AND', [is('tag', 'cat'), or('category', 'Other'), not('tag', 'dog')]],
+    ['LINE', [is('tag', 'cat'), not('tagword', 'dog')]],
+    ['LINE', [is('term', 'ca')]],
+    ['LINE', [is('category', 'Other'), any('tag', 'cat'), any('term', 'x')]],
+    ['LINE', [any('tag', 'cat'), any('tag', 'dog')]],
+    ['LINE', [is('tag', 'CAT', { unresolved: true })]],
+    ['LINE', [is('tagword', 'do', { namespace: 'other' })]],
+  ];
+  const answers = await Promise.all(
+    [false, true].map(async (compact) => {
+      const db = await makeLibrary(compact);
+      await db.run(`INSERT INTO media (path, width) VALUES
+        ('/1.jpg', 1), ('/2.jpg', 2), ('/cat.jpg', 3), ('/4.jpg', NULL)`);
+      await db.run(
+        `INSERT INTO category (label) VALUES ('General'), ('Other')`
+      );
+      await db.run(`INSERT INTO tag (label, category_label) VALUES
+        ('cat', 'General'), ('dog', 'Other')`);
+      await db.run(`INSERT INTO media_tag_by_category
+        (media_path, tag_label, category_label, weight, time_stamp) VALUES
+        ('/1.jpg', 'cat', 'General', 1, 0), ('/1.jpg', 'cat', 'General', 2, 3),
+        ('/1.jpg', 'dog', 'Other', 1, 0), ('/2.jpg', 'dog', 'Other', 1, 0),
+        ('/4.jpg', 'cat', 'General', NULL, 0)`);
+      const result: unknown[] = [
+        await getTagCount(db)(event, ['cat']),
+        await getCategoryCount(db)(event, ['Other']),
+        await getCategoryCount(db)(event, ['Other', 1]),
+      ];
+      for (const [mode, predicates] of searches) {
+        const { sql, params } = buildMediaQuery(predicates, mode);
+        const query = await searchSQL(db, sql);
+        expect(query.includes('media_tag_by_category')).toBe(
+          !compact && sql.includes('media_tag_by_category')
+        );
+        const rows = await db.all(query, params);
+        result.push(rows.map((r: any) => JSON.stringify(r)).sort());
+      }
+      await db.close();
+      return result;
+    })
+  );
+  expect(answers[1]).toEqual(answers[0]);
+  expect(answers[0].slice(0, 3)).toEqual([3, 2, 1]);
 });

@@ -7,6 +7,7 @@
 // connections share, and statements waiting for a busy connection each hold one,
 // so four pending counts stopped every other query whatever connection it used.
 import { Database } from './database';
+import { searchSQL } from './compact';
 
 let dbPath = '';
 let lane: Promise<Database | null> | null = null;
@@ -54,7 +55,7 @@ export function runCount(
   const run = async () => {
     if (dbPath) lane ??= open(dbPath);
     const db = (await lane) ?? shared;
-    return db.get(sql, params as any[], name);
+    return db.get(await searchSQL(db, sql), params as any[], name);
   };
   const result = last.then(run, run);
   last = result;

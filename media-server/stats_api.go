@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/stevecastle/shrike/media"
 	"github.com/stevecastle/shrike/stream"
 	"github.com/stevecastle/shrike/tasks"
 )
@@ -333,11 +334,11 @@ func computeLibraryStats(deps *Dependencies) {
 
 	// Tag coverage: distinct tagged paths that still exist in media. The join
 	// filters orphaned tag rows left behind by out-of-band deletions.
-	err = deps.DB.QueryRowContext(ctx, `
+	err = deps.DB.QueryRowContext(ctx, media.SearchSQL(deps.DB, `
         SELECT COUNT(*)
         FROM (SELECT DISTINCT media_path FROM media_tag_by_category) t
         JOIN media m ON m.path = t.media_path
-    `).Scan(&data.WithTags)
+    `)).Scan(&data.WithTags)
 	if err != nil {
 		log.Printf("stats: tag coverage count failed: %v", err)
 		return

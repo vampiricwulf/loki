@@ -1,6 +1,7 @@
 import path from 'path';
 import * as fs from 'fs';
 import { Database } from './database';
+import { searchSQL } from './compact';
 import { runCount } from './count-lane';
 import { retryAsync, isDatabaseLockedError } from './db-retry';
 import type Store from 'electron-store';
@@ -250,7 +251,10 @@ const createAssignment =
     await retryAsync(
       async () => {
         const results = await db.get(
-          `SELECT COUNT(*) AS count FROM media_tag_by_category WHERE tag_label = $2`,
+          await searchSQL(
+            db,
+            `SELECT COUNT(*) AS count FROM media_tag_by_category WHERE tag_label = $2`
+          ),
           [tagLabel]
         );
         let newWeight = results.count;

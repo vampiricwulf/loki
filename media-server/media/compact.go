@@ -3,7 +3,10 @@ package media
 import (
 	"context"
 	"database/sql"
+	_ "embed"
+	"encoding/json"
 	"fmt"
+	"regexp"
 )
 
 // A compact library holds the same things as any other in a fraction of the
@@ -187,4 +190,47 @@ func RecountTags(ctx context.Context, db *sql.DB) (fixed int, err error) {
 		return 0, err
 	}
 	return int(n), tx.Commit()
+}
+
+// compactRewrites turn a search written for the tag table into one on the
+// numbers behind the view, which is two to three times as fast. The searches
+// are put together from a few fixed phrases, and values are always bound
+// parameters, so there is nothing else in them to match. The viewer reads the
+// same file (src/main/compact.ts).
+//
+//go:embed compact-sql.json
+var compactRewritesJSON []byte
+
+var spaces = regexp.MustCompile(`\s+`)
+
+var compactRewrites = func() (out []struct {
+	from *regexp.Regexp
+	to   string
+}) {
+	var pairs [][2]string
+	if err := json.Unmarshal(compactRewritesJSON, &pairs); err != nil {
+		panic("compact-sql.json: " + err.Error())
+	}
+	for _, p := range pairs {
+		out = append(out, struct {
+			from *regexp.Regexp
+			to   string
+		}{regexp.MustCompile(p[0]), p[1]})
+	}
+	return out
+}()
+
+// SearchSQL is the query as the library's layout wants it.
+func SearchSQL(db interface {
+	QueryRow(query string, args ...any) *sql.Row
+}, query string) string {
+	var version int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version < CompactVersion {
+		return query // the view answers it as well
+	}
+	query = spaces.ReplaceAllString(query, " ")
+	for _, r := range compactRewrites {
+		query = r.from.ReplaceAllString(query, r.to)
+	}
+	return query
 }

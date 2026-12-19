@@ -3,6 +3,8 @@ package media_test
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
+	"strings"
 	"testing"
 
 	"github.com/stevecastle/shrike/media"
@@ -52,6 +54,54 @@ func TestMovingReportsTheTags(t *testing.T) {
 		}
 		if n := count(t, db, `media_path LIKE '/c/%'`); n != 3 {
 			t.Errorf("%d tags moved, want 3", n)
+		}
+	})
+}
+
+// Jobs select their files with the query language, which has to find the same
+// ones on both layouts, from the tables behind the view.
+func TestJobQueriesOnBothLayouts(t *testing.T) {
+	line := func(preds string) string { return `line:"` + base64.RawURLEncoding.EncodeToString([]byte(preds)) + `"` }
+	queries := []string{
+		`tag:cat`, `tag:"black cat"`, `NOT tag:cat`, `category:Other`, `tag:cat AND category:Other`, `tags:none`,
+		`tagcount:>1`, `tagcount:0`, `tag:c*`,
+		line(`[{"type":"tag","value":"cat"}]`),
+		line(`[{"type":"tagword","value":"cat"},{"type":"tag","value":"dog","exclude":true}]`),
+		line(`[{"type":"term","value":"cat","any":true},{"type":"category","value":"Other","any":true}]`),
+		line(`[{"type":"tag","value":"BLACK_CAT","unresolved":true}]`),
+	}
+	found := map[string]string{}
+	mediatest.BothLayouts(t, func(t *testing.T, db *sql.DB) {
+		for _, s := range []string{
+			`INSERT INTO category (label) VALUES ('General'), ('Other')`,
+			`INSERT INTO tag (label, category_label) VALUES ('cat', 'General'), ('black cat', 'General'), ('dog', 'Other')`,
+			`INSERT INTO media (path) VALUES ('/1.jpg'), ('/2.jpg'), ('/cat.jpg'), ('/4.jpg')`,
+			`INSERT INTO media_tag_by_category (media_path, tag_label, category_label, time_stamp) VALUES
+				('/1.jpg', 'cat', 'General', 0), ('/1.jpg', 'dog', 'Other', 0), ('/2.jpg', 'black cat', 'General', 0), ('/2.jpg', 'dog', 'Other', 1.5)`,
+		} {
+			if _, err := db.Exec(s); err != nil {
+				t.Fatal(err)
+			}
+		}
+		some := 0
+		for _, q := range queries {
+			paths, err := media.GetPathsByQuery(db, q)
+			if err != nil {
+				t.Fatalf("%s: %v", q, err)
+			}
+			items, _, _, err := media.GetItems(db, 0, 50, q)
+			if err != nil || len(items) != len(paths) {
+				t.Errorf("%s: %d items for %d paths, %v", q, len(items), len(paths), err)
+			}
+			some += len(paths)
+			got := strings.Join(paths, " ")
+			if want, ok := found[q]; ok && got != want {
+				t.Errorf("%s: %q on one layout, %q on the other", q, got, want)
+			}
+			found[q] = got
+		}
+		if some < len(queries) {
+			t.Errorf("the queries found only %d files", some)
 		}
 	})
 }
