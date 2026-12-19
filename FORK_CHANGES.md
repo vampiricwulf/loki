@@ -24,7 +24,7 @@ The version in `package.json` is the same as upstream's (2.40.0), and the fork d
 | 14 | [Tag thumbnails don't wait for tag counts](#14-tag-thumbnails-dont-wait-for-tag-counts) | viewer | `b1c687a` | small |
 | 15 | [Writes take turns](#15-writes-take-turns) | server | `820fceb` | small |
 | 16 | [Searches from memory](#16-searches-from-memory) | server, viewer | `194aec8` `1b4cfd1` `d734ead` (needs 5, 7 and `4dde266` `f0a0d61` from 13) | medium |
-| 17 | [A compact library](#17-a-compact-library) | server, viewer | `ea22c90` `ec11cd0` `db4c5b2` `f984d59` `36161f3` `6a09ef1` `43c4915` `7e91df0` `5177d3c` `ef601e2` (needs 5, 7, 8, 10, 11, 13, 14, 15, 16) | large |
+| 17 | [A compact library](#17-a-compact-library) | server, viewer | `ea22c90` `ec11cd0` `db4c5b2` `f984d59` `36161f3` `6a09ef1` `43c4915` `7e91df0` `5177d3c` `ef601e2` `30698f5` `84d26e4` (needs 5, 7, 8, 10, 11, 13, 14, 15, 16) | large |
 | 18 | [Shorter job records](#18-shorter-job-records) | server | `301f4ff` (needs `90a2009` from 8) | small |
 
 Each commit makes one change. The history is a straight line on top of upstream `master`:
@@ -94,6 +94,8 @@ gitGraph
   commit id: "5177d3c Compact Library page"
   commit id: "301f4ff shorter logs"
   commit id: "ef601e2 one tag index"
+  commit id: "30698f5 back to original"
+  commit id: "84d26e4 keeps both copies"
 ```
 
 ### Taking everything
@@ -101,7 +103,7 @@ gitGraph
 ```bash
 git remote add wulf https://github.com/vampiricwulf/loki.git
 git fetch wulf
-git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2
+git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4
 ```
 
 The result is the same as this fork's `master`, apart from this guide and the README.
@@ -451,7 +453,7 @@ Reading that library at the start took about 4 seconds. Tagging file by file too
 
 ## 17. A compact library
 
-Commits `ea22c90` `ec11cd0` `db4c5b2` `f984d59` `36161f3` `6a09ef1` `43c4915` `7e91df0` `5177d3c` `ef601e2`. Take them together, after features 5, 7, 8, 10, 11, 13, 14, 15 and 16. Nothing changes for a library until someone converts it.
+Commits `ea22c90` `ec11cd0` `db4c5b2` `f984d59` `36161f3` `6a09ef1` `43c4915` `7e91df0` `5177d3c` `ef601e2` `30698f5` `84d26e4`. Take them together, after features 5, 7, 8, 10, 11, 13, 14, 15 and 16. Nothing changes for a library until someone converts it.
 
 Every row of `media_tag_by_category` holds the file's full path, the tag and the category as text, and each index holds them again. In a compact library files and tags are numbers:
 
@@ -467,7 +469,9 @@ Every row of `media_tag_by_category` holds the file's full path, the tag and the
 - **Both programs keep one set of queries.** The view answers the old ones. Searches and counts are turned into queries on the numbers by the pairs in `media/compact-sql.json`, which the server (`media.SearchSQL`) and the viewer (`searchSQL`) share. `media_query_compact_test.go` runs 1,500 random searches on an ordinary library, through the view and with the numbers, and the rows have to be the same.
 - **Fingerprints** are stored with 16-bit instead of 32-bit numbers. Reading them is the same for the rest of the code, and an export has full precision again.
 - **Converting** is on the server's `/compact` page, linked from Config. It writes a new file beside the library, compares every row of the two, checks the indexes, and only then renames them. The old library is kept as `.before-compact`, and the page can go back to it or delete it.
+- **Converting back** (`30698f5`) gives a compact library the original tables again, with everything added since, for programs that only know those. It works the same way: a new file, compared row by row, and the compact library is kept beside it. Going back is something else: it returns to the old file, without later changes. Fingerprints stay rounded to 16 bits, but are stored as 32-bit numbers again.
 - **The library is closed for that**, so it isn't a job: the job queue is kept in the library. Other requests get a 503 until it is open again. It is refused while a job runs, and stops without changing anything when another program has the library open, when something was saved in it at the last moment, or when a comparison fails.
+- **When another program takes the library's name** during the switch, both copies are kept, and the error says which files they are (`84d26e4`).
 - **After a power cut** in the middle of the switch, the next start of the server or the viewer puts a library back under its name.
 - **Older versions** of either program can't use a compact library. From these commits on, both refuse a library that is newer than they know.
 
@@ -488,6 +492,8 @@ Measured on a generated library of 60,000 files with 934,000 tag assignments: th
 | Counting a category's files | 951 ms | 94 ms |
 | Tag suggestions in the Media Browser | 14 ms | 0.1 ms |
 | Files of either tag on the swipe page | 41 ms | 47 ms |
+
+Converting the same library back took about 10 seconds and gave a file of 237 MB. A server built from `upstream/master` opened it, found the same 42,000 files for a tag, and added tags to it.
 
 How much smaller a library gets depends on how much of it is tags and fingerprints.
 
