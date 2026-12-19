@@ -208,7 +208,7 @@ func TestMediaInsertBatchSizeBackfill(t *testing.T) {
 
 // The upsert judges size and mtime separately: a listing that knows only one
 // of them fills that one in and leaves the other alone, an unknown value (0)
-// never clobbers a stored one, and a changed mtime replaces the old.
+// never clobbers a stored one, and only a newer mtime replaces the old.
 func TestMediaUpsertMtime(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
@@ -251,4 +251,10 @@ func TestMediaUpsertMtime(t *testing.T) {
 	if n := upsert(9, 2000); n != 0 {
 		t.Errorf("unchanged row: %d rows affected; want 0 (no write, no cache invalidation)", n)
 	}
+	// A hard-linked file has one date on disk for all its names, and the link
+	// job puts the oldest there. The entry's own date is only in this row.
+	if n := upsert(9, 1500); n != 0 {
+		t.Errorf("older date on disk: %d rows affected; want 0", n)
+	}
+	check("older date on disk keeps the stored one", 5, ms(2000))
 }

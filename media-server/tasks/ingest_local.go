@@ -358,15 +358,19 @@ func getExistingMediaPaths(db *sql.DB, dirPath string) (map[string]struct{}, err
 // that is unknown this time never clobbers a stored one:
 //   - size is backfilled when a real size is now known and the stored one is
 //     NULL/0 (older S3 ingests never set it);
-//   - mtime follows the file: set when missing, and refreshed when the file
-//     has been modified since, so the viewer's date sort stays true.
+//   - mtime follows the file forwards: set when missing, and refreshed when
+//     the file has been modified since, so the viewer's date sort stays true.
+//     An older date on disk changes nothing. The names of a hard-linked file
+//     share one date there, and the link job leaves the oldest, so the row is
+//     the only place that still has this entry's own.
 const MediaUpsertSQL = `INSERT INTO media (path, size, mtime) VALUES (?, ?, NULLIF(?, 0))
 	ON CONFLICT(path) DO UPDATE SET
 		size = CASE WHEN excluded.size > 0 AND (media.size IS NULL OR media.size = 0)
 			THEN excluded.size ELSE media.size END,
-		mtime = COALESCE(excluded.mtime, media.mtime)
+		mtime = CASE WHEN media.mtime IS NULL OR excluded.mtime > media.mtime
+			THEN COALESCE(excluded.mtime, media.mtime) ELSE media.mtime END
 	WHERE (excluded.size > 0 AND (media.size IS NULL OR media.size = 0))
-		OR (excluded.mtime IS NOT NULL AND media.mtime IS NOT excluded.mtime)`
+		OR (excluded.mtime IS NOT NULL AND (media.mtime IS NULL OR excluded.mtime > media.mtime))`
 
 // mediaInsertBatchSize bounds how many rows share one transaction. Small
 // enough that a batch commits well inside the heartbeat interval (so streamed
