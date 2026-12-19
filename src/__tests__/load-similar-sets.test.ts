@@ -13,6 +13,9 @@ beforeEach(async () => {
   await db.run(
     'CREATE TABLE media (path TEXT PRIMARY KEY, width INTEGER, height INTEGER, size INTEGER)'
   );
+  await db.run(
+    'CREATE TABLE media_tag_by_category (media_path TEXT, tag_label TEXT, category_label TEXT)'
+  );
 });
 
 const tables = async () => {
@@ -63,6 +66,32 @@ test('each set lists the most pixels first, then the bigger file, then the short
       ['b-heavy', 'b', 'b-copy'],
     ])
   );
+});
+
+test('the least censored file comes first, whatever its size', async () => {
+  await tables();
+  await db.run("INSERT INTO similar_state VALUES (1, 'm', 98, 1)");
+  // Larger files are more censored, so size alone would give the reverse.
+  const files: [string, string[]][] = [
+    ['untagged', ['1girl']],
+    ['clean', ['uncensored', 'censored text']],
+    ['steam', ['steam censor', 'censored']],
+    ['disputed', ['uncensored', 'censored', 'mosaic censoring']],
+    ['plain', ['censored']],
+    ['mosaic', ['mosaic censoring', 'convenient censoring']],
+  ];
+  for (const [i, [path, tags]] of files.entries()) {
+    await add(path, 1, [100, 100 + i, 1]);
+    for (const tag of tags)
+      await db.run('INSERT INTO media_tag_by_category VALUES (?, ?, ?)', [
+        path,
+        tag,
+        'Suggested',
+      ]);
+  }
+  expect((await load()).sets).toEqual([
+    ['clean', 'untagged', 'disputed', 'steam', 'mosaic', 'plain'],
+  ]);
 });
 
 test('a file no longer in the library leaves its set, and a set of one is none', async () => {

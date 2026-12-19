@@ -124,12 +124,38 @@ func SimilarBlanks(db *sql.DB, model string) ([][]float32, error) {
 	return out, rows.Err()
 }
 
-// similarSetsSQL ranks each set: most pixels, then the larger file, then the
+// How much of a picture its tags say is covered: 0 for nothing, 1 for parts hidden
+// by the scene itself (steam, hair), 2 for parts covered over. The tagger gives
+// some files both "censored" and "uncensored"; those count as 1. A file without
+// any of these tags counts as 0, so one not tagged yet is ranked by its size.
+const censorLevelSQL = `SELECT media_path, CASE
+	  WHEN MAX(kind = 'none') THEN MIN(MAX(kind <> 'none'), 1)
+	  WHEN MAX(kind = 'covered') THEN 2
+	  WHEN MAX(kind = 'scene') THEN 1
+	  ELSE 2 END AS level
+	FROM (SELECT media_path, CASE
+	  WHEN tag_label = 'uncensored' THEN 'none'
+	  WHEN tag_label = 'censored' THEN 'unsaid'
+	  WHEN tag_label IN ('convenient censoring', 'out-of-frame censoring',
+	    'hair censor', 'tail censor', 'steam censor', 'soap censor',
+	    'light censor', 'pointless censoring', 'transparent censoring') THEN 'scene'
+	  ELSE 'covered' END AS kind
+	  FROM media_tag_by_category WHERE tag_label IN ('uncensored', 'censored',
+	    'convenient censoring', 'out-of-frame censoring',
+	    'hair censor', 'tail censor', 'steam censor', 'soap censor',
+	    'light censor', 'pointless censoring', 'transparent censoring',
+	    'bar censor', 'mosaic censoring', 'blur censor',
+	    'blank censor', 'heart censor', 'novelty censor', 'character censor',
+	    'identity censor', 'censored nipples'))
+	GROUP BY media_path`
+
+// similarSetsSQL ranks each set: least censored, then most pixels, then the larger file, then the
 // shorter path. The join drops files the desktop app removed, which knows
 // nothing of this table. src/main/similar-sets.ts holds the same query.
 const similarSetsSQL = `SELECT s.set_id, s.media_path
 	FROM similar_member s JOIN media m ON m.path = s.media_path
-	ORDER BY s.set_id, COALESCE(m.width, 0) * COALESCE(m.height, 0) DESC,
+	LEFT JOIN (` + censorLevelSQL + `) c ON c.media_path = s.media_path
+	ORDER BY s.set_id, COALESCE(c.level, 0), COALESCE(m.width, 0) * COALESCE(m.height, 0) DESC,
 		COALESCE(m.size, 0) DESC, LENGTH(s.media_path), s.media_path`
 
 // SimilarSets returns every set that still has two files or more.

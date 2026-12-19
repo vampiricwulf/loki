@@ -60,6 +60,40 @@ func TestSimilarSetsPutTheSharpestFirst(t *testing.T) {
 	}
 }
 
+func TestSimilarSetsPutTheLeastCensoredFirst(t *testing.T) {
+	// Larger files are more censored, so size alone would give the reverse.
+	files := []struct {
+		path string
+		tags []string
+	}{
+		{"untagged", []string{"1girl"}},
+		{"clean", []string{"uncensored", "censored text"}},
+		{"steam", []string{"steam censor", "censored"}},
+		{"disputed", []string{"uncensored", "censored", "mosaic censoring"}},
+		{"plain", []string{"censored"}},
+		{"mosaic", []string{"mosaic censoring", "convenient censoring"}},
+	}
+	var set []string
+	for _, f := range files {
+		set = append(set, f.path)
+	}
+	db := similarDB(t, set)
+	for i, f := range files {
+		if _, err := db.Exec(`UPDATE media SET width=100, height=?, size=1 WHERE path=?`, 100+i, f.path); err != nil {
+			t.Fatal(err)
+		}
+		for _, tag := range f.tags {
+			if _, err := db.Exec(`INSERT INTO media_tag_by_category (media_path, tag_label, category_label) VALUES (?, ?, 'Suggested')`, f.path, tag); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	want := [][]string{{"clean", "untagged", "disputed", "steam", "mosaic", "plain"}}
+	if got := setsOf(t, db); !reflect.DeepEqual(got, want) {
+		t.Errorf("sets = %v, want %v", got, want)
+	}
+}
+
 func TestSimilarSetsFollowRemovalsAndMoves(t *testing.T) {
 	db := similarDB(t, []string{"a.png", "b.png"}, []string{"c.png", "d.png", "e.png"})
 	ctx := context.Background()

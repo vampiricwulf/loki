@@ -13277,8 +13277,8 @@ paths:
       summary: Every set of near-identical images.
       description: >-
         The sets the last `group-similar` job built. Each is a list of paths in the order they may
-        stand for the set: most pixels first, then the larger file, then the shorter path. Files
-        no longer in the library are left out, and so are sets with fewer than two files left.
+        stand for the set: least censored first, going by the censorship tags Auto Tag adds, then most
+        pixels, then the larger file, then the shorter path. Files no longer in the library are left out, and so are sets with fewer than two files left.
       x-access: read
       responses:
         '200':

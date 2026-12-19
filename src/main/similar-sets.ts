@@ -2,6 +2,31 @@ import type { Database } from './database';
 
 type Connection = Pick<Database, 'get'>;
 
+// How much of a picture its tags say is covered: 0 for nothing, 1 for parts hidden
+// by the scene itself (steam, hair), 2 for parts covered over. The tagger gives
+// some files both "censored" and "uncensored"; those count as 1. A file without
+// any of these tags counts as 0, so one not tagged yet is ranked by its size.
+const CENSOR_LEVEL_SQL = `SELECT media_path, CASE
+    WHEN MAX(kind = 'none') THEN MIN(MAX(kind <> 'none'), 1)
+    WHEN MAX(kind = 'covered') THEN 2
+    WHEN MAX(kind = 'scene') THEN 1
+    ELSE 2 END AS level
+  FROM (SELECT media_path, CASE
+    WHEN tag_label = 'uncensored' THEN 'none'
+    WHEN tag_label = 'censored' THEN 'unsaid'
+    WHEN tag_label IN ('convenient censoring', 'out-of-frame censoring',
+      'hair censor', 'tail censor', 'steam censor', 'soap censor',
+      'light censor', 'pointless censoring', 'transparent censoring') THEN 'scene'
+    ELSE 'covered' END AS kind
+    FROM media_tag_by_category WHERE tag_label IN ('uncensored', 'censored',
+      'convenient censoring', 'out-of-frame censoring',
+      'hair censor', 'tail censor', 'steam censor', 'soap censor',
+      'light censor', 'pointless censoring', 'transparent censoring',
+      'bar censor', 'mosaic censoring', 'blur censor',
+      'blank censor', 'heart censor', 'novelty censor', 'character censor',
+      'identity censor', 'censored nipples'))
+  GROUP BY media_path`;
+
 // Each set's files, best first, as one JSON text. SQLite writes it on its own
 // thread; handing over hundreds of thousands of rows would hold up this one.
 // The ranking is media-server/media/similar_sets.go's. The app ships SQLite
@@ -15,7 +40,9 @@ const SETS_SQL = `SELECT json_group_array(json(paths)) AS sets FROM (
       ROW_NUMBER() OVER ranked AS place,
       COUNT(*) OVER (PARTITION BY s.set_id) AS files
     FROM similar_member s JOIN media m ON m.path = s.media_path
+    LEFT JOIN (${CENSOR_LEVEL_SQL}) c ON c.media_path = s.media_path
     WINDOW ranked AS (PARTITION BY s.set_id ORDER BY
+      COALESCE(c.level, 0),
       COALESCE(m.width, 0) * COALESCE(m.height, 0) DESC,
       COALESCE(m.size, 0) DESC, LENGTH(s.media_path), s.media_path)
   )
