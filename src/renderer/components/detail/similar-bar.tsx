@@ -4,6 +4,7 @@ import { FileTypes, getFileType } from '../../../file-types';
 import { GlobalStateContext } from '../../state';
 import { mediaServerBase } from '../../platform';
 import { Image } from '../media-viewers/image';
+import { Video } from '../media-viewers/video';
 import { barWindow } from './similar-bar-items';
 import './similar-bar.css';
 
@@ -171,27 +172,32 @@ export default function SimilarBar({ opened, covered = false }: Props) {
           onMouseDown={stop}
           onPointerDown={stop}
         >
-          {paths.map((path) => (
-            <button
-              type="button"
-              key={path}
-              className={path === current ? 'current' : ''}
-              aria-current={path === current}
-              title={path}
-              onClick={(e) => {
-                // A focused button would take the next press of the space bar.
-                e.currentTarget.blur();
-                libraryService.send('SIMILAR_SHOW', { path });
-              }}
-            >
-              <Image
-                path={path}
-                scaleMode="cover"
-                orientation="unknown"
-                cache="thumbnail_path_600"
-              />
-            </button>
-          ))}
+          {paths.map((path) => {
+            // A GIF's thumbnail is a short MP4, which an <img> can't show.
+            const Preview =
+              getFileType(path, true) === FileTypes.Video ? Video : Image;
+            return (
+              <button
+                type="button"
+                key={path}
+                className={path === current ? 'current' : ''}
+                aria-current={path === current}
+                title={path}
+                onClick={(e) => {
+                  // A focused button would take the next press of the space bar.
+                  e.currentTarget.blur();
+                  libraryService.send('SIMILAR_SHOW', { path });
+                }}
+              >
+                <Preview
+                  path={path}
+                  scaleMode="cover"
+                  orientation="unknown"
+                  cache="thumbnail_path_600"
+                />
+              </button>
+            );
+          })}
         </div>
       ) : null}
     </div>

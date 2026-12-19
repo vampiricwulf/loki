@@ -20,6 +20,12 @@ jest.mock('../renderer/components/media-viewers/image', () => ({
   __esModule: true,
   Image: ({ path }: { path: string }) => <img alt={path} />,
 }));
+jest.mock('../renderer/components/media-viewers/video', () => ({
+  __esModule: true,
+  Video: ({ path, cache }: { path: string; cache: string }) => (
+    <video data-path={path} data-cache={cache} />
+  ),
+}));
 
 import SimilarBar from '../renderer/components/detail/similar-bar';
 
@@ -102,6 +108,17 @@ test('videos, and a bar switched off, look nothing up', async () => {
   await wait(1000);
   expect(fetchMock).not.toHaveBeenCalled();
   expect(filesSent().every((p) => p.length === 0)).toBe(true);
+});
+
+// The thumbnail made for a GIF is a short MP4, which an <img> can't show.
+test('a GIF is previewed by the video player, other files as images', () => {
+  mockContext.similarView = { opened: 'b.png', paths: ['b.png', 'a.GIF'], shown: null };
+  const { container } = render(<SimilarBar opened="b.png" />);
+  const videos = Array.from(container.querySelectorAll('video'));
+  expect(videos.map((v) => [v.dataset.path, v.dataset.cache])).toEqual([
+    ['a.GIF', 'thumbnail_path_600'],
+  ]);
+  expect(Array.from(container.querySelectorAll('img')).map((i) => i.alt)).toEqual(['b.png']);
 });
 
 test('shows the files with the current one marked; a click shows one', () => {
