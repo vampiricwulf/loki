@@ -80,11 +80,13 @@ func init() {
 	RegisterTaskIO("move", "Move Media Files", TaskIO{Category: CatFiles, Inputs: ins(filesIn(PortMedia, "items")), Outputs: []Port{outEach(PortMedia, "moved")}, Library: true}, moveOptions, moveTask)
 	// (the folder it splits is its Target Directory option: a folder connector)
 	RegisterTaskIO("split-dir", "Split Directory into Subfolders", taskIO(CatFiles, nil, outMany(PortMedia, "moved")), splitDirOptions, splitDirTask)
-	// Two deliberately different duplicate tasks: "dedupe" acts (exact byte
-	// copies are merged and deleted on the spot); "find-duplicates" only
+	// Deliberately different duplicate tasks: "dedupe" acts (exact byte
+	// copies are merged and deleted on the spot); "hardlink-duplicates" keeps
+	// every copy and stores the bytes once; "find-duplicates" only
 	// proposes (visually similar items become review groups for the
 	// Duplicates panel, where the user decides what to merge).
 	RegisterTaskIO("dedupe", "Deduplicate Exact Copies (Merge + Delete)", taskIO(CatLibrary, ins(filesIn(PortMedia, "items"))), dedupeOptions, dedupeTask)
+	RegisterTaskIO("hardlink-duplicates", "Hard Link Duplicates (Keep Every File)", taskIO(CatLibrary, ins(filesIn(PortMedia, "items"))), hardlinkOptions, hardlinkTask)
 	RegisterTaskIO("find-duplicates", "Find Duplicate Candidates (Review Only)", taskIO(CatLibrary, ins(filesIn(PortMedia, "items"))), findDuplicatesOptions, findDuplicatesTask)
 	RegisterTaskIO("group-similar", "Group Similar Files", taskIO(CatLibrary, nil), groupSimilarOptions, groupSimilarTask)
 	RegisterTaskIO("merge-duplicates", "Merge All Duplicate Groups (Accept Review)", taskIO(CatLibrary, nil), mergeDuplicatesOptions, mergeDuplicatesTask)
