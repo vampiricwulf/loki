@@ -12,9 +12,9 @@ import (
 // visits the rows. On a large library that is the difference between reading
 // one run of the file and one random read per matching file: tens of seconds
 // for a first search. src/main/search-indexes.ts creates the same ones.
-var searchIndexes = []struct{ name, sql string }{
-	{"idx_media_list", `CREATE INDEX IF NOT EXISTS idx_media_list ON media(path, elo, height, width, mtime, battles)`},
-	{"idx_mtbc_tag_files", `CREATE INDEX IF NOT EXISTS idx_mtbc_tag_files ON media_tag_by_category(tag_label, media_path, weight, time_stamp, created_at)`},
+var searchIndexes = []struct{ name, table, sql string }{
+	{"idx_media_list", "media", `CREATE INDEX IF NOT EXISTS idx_media_list ON media(path, elo, height, width, mtime, battles)`},
+	{"idx_mtbc_tag_files", "media_tag_by_category", `CREATE INDEX IF NOT EXISTS idx_mtbc_tag_files ON media_tag_by_category(tag_label, media_path, weight, time_stamp, created_at)`},
 }
 
 // redundantIndexes were created by earlier versions. Each repeats the first
@@ -43,7 +43,14 @@ const startupIndexMediaLimit = 200_000
 // millions of tags this takes a minute or more, and nothing else can write to
 // the database meanwhile, so such a library gets it from a job the user starts.
 func EnsureSearchIndexes(ctx context.Context, db *sql.DB, say func(format string, args ...any)) error {
+	compact, err := IsCompact(db)
+	if err != nil {
+		return err
+	}
 	for _, ix := range searchIndexes {
+		if compact && ix.table != "media" {
+			continue // a view can't have indexes, and the tables behind it have theirs
+		}
 		have, err := hasIndex(ctx, db, ix.name)
 		if err != nil {
 			return err
@@ -84,6 +91,11 @@ func hasIndex(ctx context.Context, db *sql.DB, name string) (bool, error) {
 // and locking the database for a minute is not start-up's decision to make.
 func EnsureSearchIndexesAtStartup(db *sql.DB) error {
 	ctx := context.Background()
+	if compact, err := IsCompact(db); err != nil {
+		return err
+	} else if compact {
+		return EnsureSearchIndexes(ctx, db, log.Printf)
+	}
 	// The highest rowid stands in for a count, which would read the table.
 	var tags, files sql.NullInt64
 	if err := db.QueryRow(`SELECT (SELECT MAX(rowid) FROM media_tag_by_category), (SELECT MAX(rowid) FROM media)`).Scan(&tags, &files); err != nil {
