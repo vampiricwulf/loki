@@ -289,6 +289,139 @@ Commits `90a2009` (indexes and job) and `a428d52` (indexes that are no longer ne
 
 The tag index held only tag names, so a search read one row from a random place in the file for every match. Two indexes now hold every column a search reads: `idx_media_list` on `media` and `idx_mtbc_tag_files` on `media_tag_by_category`. This is item 1 of `docs/perf-audit-todo.md`, which also asked for this not to happen by itself on a large library.
 
+Measured on a copy of a large library, with the disk cache emptied for the first search:
+
+| Search | First, before | First, after | Repeated, before | Repeated, after |
+|---|---|---|---|---|
+| `ribbon` | 10.6 s | 0.57 s | 1.5 s | 0.43 s |
+| `"long hair" smile` | 43.5 s | 1.19 s | 4.1 s | 0.88 s |
+| `smile$` | 24.1 s | 2.87 s | 1.6 s | 0.42 s |
+| `smile$ ribbon` | 28.8 s | 2.06 s | 2.3 s | 0.37 s |
+| `-comic` | 7.4 s | 0.98 s | 1.5 s | 0.84 s |
+
+The web sidebar's tag count went from 28.3 s to 0.06 s for a first count. The searches returned the same number of rows before and after.
+
+- **Small libraries** (up to 1,000,000 tag assignments and 200,000 files) get the indexes when the viewer or server starts.
+- **Larger ones** get them from a new job, **Speed Up Searches** (`search-indexes`), run once. On the copy it took about 3.5 minutes. Searches keep working meanwhile, but edits in the viewer can fail with "database is locked".
+- **The job runs alone.** It waits until no other job is running, and none starts beside it, because their writes would fail. Until it ends, the queue keeps its own changes in memory and then saves them. This is a new `exclusive` resource in `jobqueue`, which other jobs could use.
+- A large library used only with the viewer stays as it was: the job needs the server.
+
+**`a428d52`** drops five indexes that repeat the start of another one: `idx_mtc_tag_label`, `idx_mtbc_tag_label`, `idx_mtc_media_path`, `idx_mtbc_media_path` and `idx_media_path`. On the copy they took more space than the new ones add. The file itself doesn't shrink, but SQLite reuses the space. An older viewer or server creates some of them again when it opens the library, so update both before running the job.
+
+## 9. Tests leave your own logs alone
+
+Commit `c7c5a61`. Running the Go tests added entries to the developer's real `query-log.jsonl` and `workflow-runs.json`. The query log is now off in tests, and workflow runs go to a temporary folder. Both files also follow `LOWKEY_CONFIG_PATH`, so a second server started beside the main one keeps its own.
+
+## 10. Similar images as one item
+
+Commits `d730758` (job and API), `17a5add` (helper), `f7bfbdf` (the library), `1e22568` (the side bar) and `9f631d1` (the least censored file first). The side bar's keys are part of feature 11's list, so take `b2e331b` before it.
+
+A library with several sizes, crops or edits of the same picture lists it once, with a number for how many files there are. Opening it shows the others in a faded bar at the side.
+
+![Six versions of one picture listed as one item, and the faded bar beside the open one](docs/fork/similar-library.png)
+
+**`d730758`: the Group Similar Files job.**
+- It compares the stored image embeddings and saves sets of near-identical images, 98% similar by default, in new tables. Nothing is merged or deleted, and videos are left out.
+- Every run compares the whole library, so a new image also joins older ones. Every file in a set resembles the set's first file; sets don't grow along a chain of look-alikes.
+- `GET /api/similar-sets` lists the sets, best file first: the most pixels, then the bigger file. `GET /api/similar-sets/near` finds the files similar to one image.
+- Viewers are told over the event stream when a run ends.
+
+**`17a5add`: one helper for the list on screen.** A dozen places each repeated the filter call to find the current item. They now ask `library-view.ts`. Nothing changes for the user.
+
+**`f7bfbdf`: the library lists one item per set.**
+- The item is the file with the most pixels among those the search found, and the number counts only those.
+- Actions on the whole list still reach every file, and show both numbers, such as "40 items (312 files)". Merge, and anything done to a selection, works only on files that are listed.
+- It doesn't group in battle mode, in similarity searches or in the duplicates view. **Group Similar Files** in the settings turns it off.
+
+**`1e22568`: the side bar.** `225c8e1` fixes its GIFs: the thumbnail of a GIF is a short MP4, so it needs the video player.
+- Up and Down move through the look-alikes, and the bar is bright while they do. Deleting, tagging and rating act on the picture on screen. Without a large picture open they act on the item selected in the list.
+- The stored set is there at once. The server is then asked about this one image, which also finds files added since the last run.
+- The settings have its side (right, left or off) and the similarity, from 80 to 100%. If the groups were made with another percentage, a button runs the job again.
+
+**`9f631d1`: the least censored file stands for its set,** even when another has more pixels. It goes by the tags Auto Tag adds, in three steps:
+1. No censorship tag, or only `uncensored`.
+2. Parts hidden by the scene itself (`steam censor`, `hair censor`, `convenient censoring` and the like), or a file tagged both `uncensored` and censored.
+3. Parts covered over (`bar censor`, `mosaic censoring`, plain `censored` and the like).
+
+Within a step the order is as before: most pixels, then the bigger file. A file that hasn't been tagged counts as the first step. It goes after `f7bfbdf` and doesn't need the side bar. It can be left out.
+
+| Moving with Up and Down | Settings |
+|---|---|
+| ![The bar is bright, with the current picture larger](docs/fork/similar-bar.png) | ![Grouping, bar side, similarity and the regroup button](docs/fork/similar-settings.png) |
+
+The viewer reads the sets from the database itself, so grouping works without the server running. The job and the search for files added since need the server. The app ships SQLite 3.41, so its query avoids `ORDER BY` inside an aggregate.
+
+## 11. Changeable keyboard shortcuts
+
+Commit `b2e331b`. The shortcuts in the settings were a fixed list. Clicking one now waits for the new key. A key that is in use is refused with the name of what it does. The two that work while held, Toggle Tag Preview and Toggle Tag All, stay as they are.
+
+## 12. Videos the browser can't decode
+
+Commits `7a12c3b` (the converted copy, in the new `src/main/playable-video.ts`) and `982daa3` (the error screen). Desktop viewer only.
+
+Chromium has no Motion JPEG decoder, so an MKV holding one showed "Media unavailable" although the file was fine. When the main player's `<video>` fails, or loads with sound but no picture, the viewer now makes an H.264 copy with the bundled ffmpeg and plays that. It says "Converting this video to play it…" meanwhile.
+
+- The viewer asks only after playback has failed, so videos that play are not touched and no codec list is needed. The original is only read.
+- Copies are kept in `playable-video` under the app's data folder, up to 4 GB, and the ones played longest ago go first. An edited file converts again.
+- Moving to another file, or quitting, stops the conversion.
+- The copy is 4:4:4, because 4:2:0 can't hold an odd width or height, and uses the normal video range, because full-range H.264 showed too bright.
+- The thumbnail lists don't convert anything.
+
+The error screen used to say "Media unavailable" for any file that failed to load, and offered **Remove from Library**, which erases the item's tags. It now checks whether the file exists. If it does, the screen says so and leaves that button out. The web UI can't check, and is unchanged.
+
+![The error screen for a damaged file that is still on disk](docs/fork/unshowable-file.png)
+
+Checked in the packaged app with generated clips: Motion JPEG in 4:4:4 (799×451) and 4:2:0, one with sound, a damaged file, a sound-only MP4, and H.264 files that should be left alone.
+
+## 13. Jobs keep their results when the database is busy
+
+SQLite lets one connection write at a time. The server waited 5 seconds for its turn, then logged `write failed: database is locked` and dropped the file's result.
+
+- **`6ebb2a5`: results are kept.** A job's save is tried again for up to 2 minutes while the database is locked, or until the job is cancelled. Any other error is reported at once. An item op's `Commit` can therefore run more than once, so it must be safe to repeat.
+- **`114e4f4`: ingest no longer holds the lock.** It opened a transaction at the first new file and kept it open for up to 2 seconds while it scanned the disk. Files are now collected first and stored in one short write.
+- **`4dde266`: transactions wait for their turn.** With `_txlock=immediate`, a transaction takes the write lock when it begins. One that read first and wrote later failed at once, without waiting, if another writer committed in between.
+- **`89ab50a`: a file's tags are one write**, where each tag was its own. They are also all stored or none.
+- **`f0a0d61` and `e12da72`: newer SQLite.** The server goes from 3.50.1 to 3.53.4 and the viewer from 3.41.1 to 3.52.0. Versions before 3.51.3 have the [WAL-reset bug](https://www.sqlite.org/wal.html), which can corrupt a WAL database that two connections write to at the same instant. The viewer and the server share one. Each program has a test for the version.
+
+About the versions:
+
+- `modernc.org/sqlite` v1.58.0 builds with Go 1.25, which `release.yml` uses. v1.60.0 and later ask for Go 1.26, and v1.59.0 has the same SQLite.
+- `sqlite3` 6.0.1 keeps the same API, background queries and `interrupt()`. Its repository is archived, so it won't get further updates. SQLite [withdrew 3.52.0](https://www.sqlite.org/news.html) because some new features were not fully compatible with earlier releases. The case it names is an index on an expression, or on a virtual computed column, that gives a floating-point number, and the library has no such index. Its `wal.c` is identical to the fixed one in 3.51.3.
+- `sqlite3` 6.0.1 asks for Node 20.17 or later, and `release.yml` installs Node 18. Installing it with Node 18 was not tried.
+
+## 14. Tag thumbnails don't wait for tag counts
+
+Commit `b1c687a`, in the new `src/main/count-lane.ts`. It stands alone.
+
+The tag list asks for the number of files of every tag on screen. Those counts ran on the viewer's one shared connection, so tag thumbnails and everything else waited until the last count was done. Counts now have their own connection and run one at a time.
+
+Both halves are needed. `sqlite3` works on the four libuv threads that all connections share, and a statement waiting for a busy connection holds one, so four pending counts stopped the other connections too.
+
+On a large library, with a screenful of counts and thumbnails asked for at once, the thumbnails came back almost immediately instead of with the last count. The counts took about as long as before.
+
+## 15. Writes take turns
+
+Commit `820fceb`, in the new package `media-server/dbqueue`. It stands alone, and works best with feature 13.
+
+SQLite allows one writer at a time. The others sleep and look again until the lock happens to be free, so with several jobs saving at once, one can lose for seconds. `dbqueue.Open` replaces `sql.Open` for the library and puts the server's writes in a queue, in the order they asked. No other code changes: transactions, `db.Exec` and prepared statements all go through it, and reads don't.
+
+- A write waits up to 5 seconds for its turn, then goes to SQLite without one. Code that writes outside the transaction it holds fails with "database is locked", as before, instead of hanging.
+- The viewer is another process and isn't in the queue. SQLite's own waiting still covers it.
+- A write sent through `Query` (`INSERT … RETURNING`) isn't queued.
+
+In a synthetic test with 8 writers saving without pause, the longest wait fell from 2.2 to 4.6 seconds to about 0.5 seconds, at the same number of saves.
+
+## 16. Searches from memory
+
+Commits `194aec8` (writing lists), `1b4cfd1` (the index, in the new package `media-server/tagindex`) and `d734ead` (the viewer). `194aec8` applies alone. The index needs the first two commits of feature 5, feature 7, and `4dde266` `f0a0d61` from feature 13; without those two only `go.sum` conflicts.
+
+The server keeps the list columns of every file in memory, and for each tag the set of files that have it, as [roaring bitmaps](https://github.com/RoaringBitmap/roaring). A search combines sets instead of joining tables, and the result is written without reading the database.
+
+- **What it answers.** Tags, words, titles, categories, paths, orientation and similarity results, in every mode. Descriptions, hashes, faces, duplicates and a few rare cases still use SQL. `media_query_index_test.go` runs 3,000 random searches both ways, between random edits from two connections, and the rows have to be the same.
+- **Staying current.** Triggers on `media` and `media_tag_by_category` note the path of each changed file in a new table, `search_change`, whichever program makes the change. Before every search, the server reads the noted files again. The table is trimmed as it is read.
+- **Starting.** The index is read in the background at start and after a library switch. Until then searches use SQL.
+- **The viewer** sends its searches to the server with the path of its library file. The server answers only if it has the same file open and the index can answer, and otherwise returns 409. On that, on any error, or when the answer takes more than 3 seconds to start, the viewer searches the database itself, as before.
+
 Measured on a generated library of 200,000 files with 4 million tag assignments, for the whole HTTP request:
 
 | Search | SQL | Index |
