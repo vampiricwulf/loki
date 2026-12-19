@@ -7,10 +7,12 @@ package tasks
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"strings"
 
+	"github.com/stevecastle/shrike/fileid"
 	"github.com/stevecastle/shrike/media"
 	"github.com/stevecastle/shrike/mediaext"
 	"github.com/stevecastle/shrike/transcribe"
@@ -196,6 +198,9 @@ func prepareMtimeOp(run *ItemRun) (*ItemProcessor, error) {
 				// the row NULL so it isn't marked as done with a bogus zero.
 				return nil, nil
 			}
+			if linkedFileHasNewerDate(db, path, mtimeMs) {
+				return nil, nil
+			}
 			return &ItemCommit{
 				Commit: func() error {
 					if _, err := db.Exec(`UPDATE media SET mtime = ? WHERE path = ?`, mtimeMs, path); err != nil {
@@ -208,6 +213,26 @@ func prepareMtimeOp(run *ItemRun) (*ItemProcessor, error) {
 			}, nil
 		},
 	}, nil
+}
+
+// linkedFileHasNewerDate reports whether path is one of several names of a
+// file and its entry already has a date at or after the one on disk. Those
+// names share the date on disk, and the link job leaves the oldest there, so
+// the entry is the only place with this name's own date: not even Overwrite
+// replaces it. A later date on disk is the file having been modified.
+func linkedFileHasNewerDate(db *sql.DB, path string, onDiskMs int64) bool {
+	if strings.HasPrefix(path, "s3://") {
+		return false
+	}
+	info, err := fileid.Of(path)
+	if err != nil || info.Links < 2 {
+		return false
+	}
+	var stored sql.NullInt64
+	if err := db.QueryRow(`SELECT mtime FROM media WHERE path = ?`, path).Scan(&stored); err != nil {
+		return false
+	}
+	return stored.Valid && stored.Int64 >= onDiskMs
 }
 
 // fileMtime returns a media path's last-modified time in ms since the epoch.
