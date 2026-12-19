@@ -22,6 +22,7 @@ The version in `package.json` is the same as upstream's (2.40.0), and the fork d
 | 12 | [Videos the browser can't decode](#12-videos-the-browser-cant-decode) | viewer | `7a12c3b` `982daa3` | medium |
 | 13 | [Jobs keep their results when the database is busy](#13-jobs-keep-their-results-when-the-database-is-busy) | server, viewer | `6ebb2a5` `114e4f4` `4dde266` `89ab50a` `f0a0d61` `e12da72` (`114e4f4` needs `4d27acc` from 5) | medium |
 | 14 | [Tag thumbnails don't wait for tag counts](#14-tag-thumbnails-dont-wait-for-tag-counts) | viewer | `b1c687a` | small |
+| 15 | [Writes take turns](#15-writes-take-turns) | server | `820fceb` | small |
 
 Each commit makes one change. The history is a straight line on top of upstream `master`:
 
@@ -75,6 +76,7 @@ gitGraph
   commit id: "f0a0d61 server SQLite"
   commit id: "e12da72 viewer SQLite"
   commit id: "b1c687a count connection"
+  commit id: "820fceb write queue"
 ```
 
 ### Taking everything
@@ -82,7 +84,7 @@ gitGraph
 ```bash
 git remote add wulf https://github.com/vampiricwulf/loki.git
 git fetch wulf
-git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a
+git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb
 ```
 
 The result is the same as this fork's `master`, apart from this guide and the README.
@@ -392,6 +394,18 @@ The tag list asks for the number of files of every tag on screen. Those counts r
 Both halves are needed. `sqlite3` works on the four libuv threads that all connections share, and a statement waiting for a busy connection holds one, so four pending counts stopped the other connections too.
 
 On a large library, with a screenful of counts and thumbnails asked for at once, the thumbnails came back almost immediately instead of with the last count. The counts took about as long as before.
+
+## 15. Writes take turns
+
+Commit `820fceb`, in the new package `media-server/dbqueue`. It stands alone, and works best with feature 13.
+
+SQLite allows one writer at a time. The others sleep and look again until the lock happens to be free, so with several jobs saving at once, one can lose for seconds. `dbqueue.Open` replaces `sql.Open` for the library and puts the server's writes in a queue, in the order they asked. No other code changes: transactions, `db.Exec` and prepared statements all go through it, and reads don't.
+
+- A write waits up to 5 seconds for its turn, then goes to SQLite without one. Code that writes outside the transaction it holds fails with "database is locked", as before, instead of hanging.
+- The viewer is another process and isn't in the queue. SQLite's own waiting still covers it.
+- A write sent through `Query` (`INSERT … RETURNING`) isn't queued.
+
+In a synthetic test with 8 writers saving without pause, the longest wait fell from 2.2 to 4.6 seconds to about 0.5 seconds, at the same number of saves.
 
 ---
 
