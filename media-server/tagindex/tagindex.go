@@ -14,12 +14,15 @@ import (
 	"fmt"
 	"log"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/RoaringBitmap/roaring/v2"
+
+	"github.com/stevecastle/shrike/media"
 )
 
 // Set is a set of files by their number in the index.
@@ -78,6 +81,8 @@ type Index struct {
 	stop context.CancelFunc
 	done chan struct{}
 
+	compact bool // the library's layout, see media/compact.go
+
 	// refreshing serialises everything that reads the database.
 	refreshing sync.Mutex
 	conn       *sql.Conn
@@ -99,28 +104,42 @@ type Index struct {
 // schema records changed files. Each trigger leaves out a path that the newest
 // entry already names, so tagging one file with forty tags adds one entry;
 // Refresh therefore always reads the newest entry again.
-var schema = func() []string {
+func schema(compact bool) []string {
 	note := func(name, when, path string) string {
 		return `CREATE TRIGGER IF NOT EXISTS search_change_` + name + ` AFTER ` + when + ` BEGIN
 			INSERT INTO search_change (path) SELECT ` + path + `
 			WHERE ` + path + ` IS NOT (SELECT path FROM search_change ORDER BY seq DESC LIMIT 1); END`
 	}
-	const tags, mediaCols = "media_tag_by_category", "path, elo, height, width, mtime, battles"
-	return []string{
+	const mediaCols = "path, elo, height, width, mtime, battles"
+	tags := []string{
+		note("tag_insert", "INSERT ON media_tag_by_category", "NEW.media_path"),
+		note("tag_delete", "DELETE ON media_tag_by_category", "OLD.media_path"),
+		note("tag_update", "UPDATE ON media_tag_by_category", "NEW.media_path"),
+		note("tag_rename", "UPDATE OF media_path ON media_tag_by_category WHEN OLD.media_path IS NOT NEW.media_path", "OLD.media_path"),
+	}
+	if compact {
+		// The tag table is a view there (media/compact.go), and only INSTEAD OF
+		// triggers can be on a view. A deleted file has no path any more, which
+		// is fine: the trigger on media notes it.
+		const before, now = "(SELECT path FROM media WHERE id = OLD.file_id)", "(SELECT path FROM media WHERE id = NEW.file_id)"
+		tags = []string{
+			note("tag_insert", "INSERT ON file_tag", now),
+			note("tag_delete", "DELETE ON file_tag", before),
+			note("tag_update", "UPDATE ON file_tag", now),
+			note("tag_rename", "UPDATE OF file_id ON file_tag WHEN OLD.file_id <> NEW.file_id", before),
+		}
+	}
+	return append(tags,
 		`CREATE TABLE IF NOT EXISTS search_change (seq INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT)`,
 		// There is always a newest entry, so one that is missing means another
 		// program cleared the list.
 		`INSERT INTO search_change (path) SELECT '' WHERE NOT EXISTS (SELECT 1 FROM search_change)`,
-		note("tag_insert", "INSERT ON "+tags, "NEW.media_path"),
-		note("tag_delete", "DELETE ON "+tags, "OLD.media_path"),
-		note("tag_update", "UPDATE ON "+tags, "NEW.media_path"),
-		note("tag_rename", "UPDATE OF media_path ON "+tags+" WHEN OLD.media_path IS NOT NEW.media_path", "OLD.media_path"),
 		note("media_insert", "INSERT ON media", "NEW.path"),
 		note("media_delete", "DELETE ON media", "OLD.path"),
 		note("media_update", "UPDATE OF "+mediaCols+" ON media", "NEW.path"),
 		note("media_rename", "UPDATE OF path ON media WHEN OLD.path IS NOT NEW.path", "OLD.path"),
-	}
-}()
+	)
+}
 
 // Start begins reading the library in the background and keeps the index
 // current until Close. Searches go to the database until it is ready.
@@ -176,7 +195,11 @@ func (x *Index) poll(ctx context.Context) error {
 		x.conn = conn
 	}
 	if !x.isReady() {
-		for _, s := range schema {
+		var err error
+		if x.compact, err = media.IsCompact(x.db); err != nil {
+			return err
+		}
+		for _, s := range schema(x.compact) {
 			if _, err := x.db.ExecContext(ctx, s); err != nil {
 				return fmt.Errorf("noting changes: %w", err)
 			}
@@ -333,18 +356,27 @@ func (x *Index) build(ctx context.Context) error {
 		}
 		n := &Index{added: map[string]uint32{}, all: roaring.New(), labels: map[string]*label{}, strays: map[string]bool{}}
 
-		rows, err := tx.QueryContext(ctx, `SELECT path, `+fileColumns+` FROM media WHERE path IS NOT NULL ORDER BY path`)
+		number := "0"
+		if x.compact {
+			number = "id"
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT path, `+number+`, `+fileColumns+` FROM media WHERE path IS NOT NULL ORDER BY path`)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
+		byNumber := map[int64]uint32{} // compact: media.id to number in the index
 		for rows.Next() {
 			var path string
-			f, err := scanFile("", rows.Scan, &path)
+			var number int64
+			f, err := scanFile("", rows.Scan, &path, &number)
 			if err != nil {
 				return err
 			}
 			f.Path = path
+			if x.compact {
+				byNumber[number] = uint32(len(n.files))
+			}
 			n.files = append(n.files, f)
 		}
 		if err := rows.Err(); err != nil {
@@ -353,73 +385,12 @@ func (x *Index) build(ctx context.Context) error {
 		n.sorted = len(n.files)
 		n.all.AddRange(0, uint64(len(n.files)))
 
-		ids := make(map[string]uint32, len(n.files))
-		for i, f := range n.files {
-			ids[f.Path] = uint32(i)
+		if x.compact {
+			err = n.readCompactTags(ctx, tx, byNumber)
+		} else {
+			err = n.readTags(ctx, tx)
 		}
-		rows, err = tx.QueryContext(ctx, `SELECT tag_label, media_path, weight, time_stamp, created_at FROM media_tag_by_category
-			WHERE tag_label IS NOT NULL AND media_path IS NOT NULL ORDER BY tag_label, media_path`)
 		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		var name, path sql.RawBytes
-		var cur *label
-		var curName string
-		var found []uint32
-		finish := func() {
-			if cur != nil {
-				cur.files.AddMany(found)
-				cur.files.RunOptimize()
-				found = found[:0]
-			}
-		}
-		for count := 0; rows.Next(); count++ {
-			if count%100_000 == 0 && ctx.Err() != nil {
-				return ctx.Err()
-			}
-			var tag Tag
-			var created sql.NullInt64
-			if err := rows.Scan(&name, &path, &tag.Weight, &tag.Time, &created); err != nil {
-				return err
-			}
-			tag.Created = created.Int64
-			if cur == nil || string(name) != curName {
-				finish()
-				curName = string(name)
-				cur = n.label(curName)
-			}
-			id, ok := ids[string(path)]
-			if !ok {
-				n.strays[string(path)] = true
-				continue
-			}
-			again := len(found) > 0 && found[len(found)-1] == id
-			if !again {
-				found = append(found, id)
-			}
-			cur.add(id, n.files[id], tag, again)
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		finish()
-
-		rows, err = tx.QueryContext(ctx, `SELECT DISTINCT tag_label, category_label FROM media_tag_by_category WHERE tag_label IS NOT NULL`)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var name string
-			var category sql.NullString
-			if err := rows.Scan(&name, &category); err != nil {
-				return err
-			}
-			l := n.label(name)
-			l.categories = append(l.categories, category.String)
-		}
-		if err := rows.Err(); err != nil {
 			return err
 		}
 
@@ -428,11 +399,155 @@ func (x *Index) build(ctx context.Context) error {
 		x.ready = true
 		x.mu.Unlock()
 		x.seq = seq
-		// The map of numbers was most of the memory, and isn't needed again.
-		ids = nil
+		// What it took to read was most of the memory, and isn't needed again.
+		byNumber = nil
 		runtime.GC()
 		return nil
 	})
+}
+
+// readTags fills an index that has its files already.
+func (n *Index) readTags(ctx context.Context, tx *sql.Tx) error {
+	ids := make(map[string]uint32, len(n.files))
+	for i, f := range n.files {
+		ids[f.Path] = uint32(i)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT tag_label, media_path, weight, time_stamp, created_at FROM media_tag_by_category
+			WHERE tag_label IS NOT NULL AND media_path IS NOT NULL ORDER BY tag_label, media_path`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var name, path sql.RawBytes
+	var cur *label
+	var curName string
+	var found []uint32
+	finish := func() {
+		if cur != nil {
+			cur.files.AddMany(found)
+			cur.files.RunOptimize()
+			found = found[:0]
+		}
+	}
+	for count := 0; rows.Next(); count++ {
+		if count%100_000 == 0 && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var tag Tag
+		var created sql.NullInt64
+		if err := rows.Scan(&name, &path, &tag.Weight, &tag.Time, &created); err != nil {
+			return err
+		}
+		tag.Created = created.Int64
+		if cur == nil || string(name) != curName {
+			finish()
+			curName = string(name)
+			cur = n.label(curName)
+		}
+		id, ok := ids[string(path)]
+		if !ok {
+			n.strays[string(path)] = true
+			continue
+		}
+		again := len(found) > 0 && found[len(found)-1] == id
+		if !again {
+			found = append(found, id)
+		}
+		cur.add(id, n.files[id], tag, again)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	finish()
+
+	rows, err = tx.QueryContext(ctx, `SELECT DISTINCT tag_label, category_label FROM media_tag_by_category WHERE tag_label IS NOT NULL`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		var category sql.NullString
+		if err := rows.Scan(&name, &category); err != nil {
+			return err
+		}
+		l := n.label(name)
+		l.categories = append(l.categories, category.String)
+	}
+	return rows.Err()
+}
+
+// readCompactTags is readTags for a compact library. It reads the assignments
+// file by file, the order they are stored in.
+func (n *Index) readCompactTags(ctx context.Context, tx *sql.Tx, byNumber map[int64]uint32) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id, label, category, EXISTS (SELECT 1 FROM file_tag WHERE tag_id = tag_key.id) FROM tag_key`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type found struct {
+		*label
+		files []uint32
+		last  uint32 // the file last added, plus one
+	}
+	byLabel, byTag := map[*label]*found{}, map[int64]*found{}
+	for rows.Next() {
+		var id int64
+		var name, category string
+		var used bool
+		if err := rows.Scan(&id, &name, &category, &used); err != nil {
+			return err
+		}
+		if !used {
+			continue
+		}
+		l := n.label(name)
+		l.categories = append(l.categories, category)
+		if byLabel[l] == nil {
+			byLabel[l] = &found{label: l}
+		}
+		byTag[id] = byLabel[l]
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	rows, err = tx.QueryContext(ctx, `SELECT file_id, tag_id, weight, time_stamp, created_at FROM file_tag ORDER BY file_id, tag_id, time_stamp`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for count := 0; rows.Next(); count++ {
+		if count%100_000 == 0 && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var file, tagID int64
+		var tag Tag
+		var created sql.NullInt64
+		if err := rows.Scan(&file, &tagID, &tag.Weight, &tag.Time, &created); err != nil {
+			return err
+		}
+		tag.Created = created.Int64
+		id, ok := byNumber[file]
+		l := byTag[tagID]
+		if !ok || l == nil {
+			continue // left over from a deleted file, see media.RecountTags
+		}
+		again := l.last == id+1
+		if l.last = id + 1; !again {
+			l.files = append(l.files, id)
+		}
+		l.add(id, n.files[id], tag, again)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, l := range byLabel {
+		slices.Sort(l.files)
+		l.label.files.AddMany(l.files)
+		l.label.files.RunOptimize()
+	}
+	return nil
 }
 
 func (x *Index) label(name string) *label {
@@ -529,8 +644,12 @@ func (x *Index) apply(ctx context.Context, tx *sql.Tx, changed map[string]bool) 
 		}
 		states = append(states, s)
 	}
+	categoriesOf := `SELECT DISTINCT category_label FROM media_tag_by_category WHERE tag_label = ?`
+	if x.compact {
+		categoriesOf = `SELECT category FROM tag_key WHERE label = ? AND EXISTS (SELECT 1 FROM file_tag WHERE tag_id = tag_key.id)`
+	}
 	for name := range recheck {
-		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT category_label FROM media_tag_by_category WHERE tag_label = ?`, name)
+		rows, err := tx.QueryContext(ctx, categoriesOf, name)
 		if err != nil {
 			return err
 		}

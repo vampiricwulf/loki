@@ -15,12 +15,17 @@ import (
 	"github.com/stevecastle/shrike/media"
 )
 
-func indexedLibrary(t testing.TB) (db, other *sql.DB) {
+func indexedLibrary(t testing.TB, compact bool) (db, other *sql.DB) {
 	t.Helper()
 	dsn := sqliteDSN(filepath.Join(t.TempDir(), "lib.sqlite"))
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if compact {
+		if err := media.CreateCompactSchema(context.Background(), db); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := media.InitializeSchema(db); err != nil {
 		t.Fatal(err)
@@ -35,6 +40,11 @@ func indexedLibrary(t testing.TB) (db, other *sql.DB) {
 		db.Close()
 	})
 	return db, other
+}
+
+func onBothLayouts(t *testing.T, test func(t *testing.T, compact bool)) {
+	t.Run("ordinary", func(t *testing.T) { test(t, false) })
+	t.Run("compact", func(t *testing.T) { test(t, true) })
 }
 
 func waitForIndex(t testing.TB, db *sql.DB) {
@@ -104,27 +114,14 @@ func compareIndex(t testing.TB, db *sql.DB, preds []Predicate, mode string) (ind
 	return true
 }
 
-func TestIndexAnswersLikeSQL(t *testing.T) {
-	db, other := indexedLibrary(t)
+func TestIndexAnswersLikeSQL(t *testing.T) { onBothLayouts(t, indexAnswersLikeSQL) }
+
+func indexAnswersLikeSQL(t *testing.T, compact bool) {
+	db, other := indexedLibrary(t, compact)
 	rn := rand.New(rand.NewSource(7))
-	pick := func(s ...string) string { return s[rn.Intn(len(s))] }
-	labels := []string{"cat", "Cat", "black_cat", "black cat", "dog (big)", "2b (nier:automata)", "sky", "rare"}
-	category := map[string]string{"cat": "Suggested", "Cat": "Other", "black_cat": "Suggested", "black cat": "Other", "dog (big)": "Suggested", "2b (nier:automata)": "Other", "sky": "Suggested", "rare": "Scenes"}
-	for _, c := range []string{"Suggested", "Other", "Scenes"} {
-		mustExec(t, db, `INSERT INTO category (label) VALUES (?)`, c)
-	}
-	for l, c := range category {
-		mustExec(t, db, `INSERT INTO tag (label, category_label) VALUES (?, ?)`, l, c)
-	}
-	path := func() string {
-		return pick(`C:\Pics\`, `/photos/Cat 100%/`, `s3://b/x_y/`, `C:\Ünï\`) + pick("IMG_", "cat ", "Sky-", "é_") + fmt.Sprint(rn.Intn(40)) + ".jpg"
-	}
-	orNull := func(v any) any {
-		if rn.Intn(4) == 0 {
-			return nil
-		}
-		return v
-	}
+	g := newSearchGenerator(rn)
+	path, orNull, labels, category := g.path, g.orNull, g.labels, g.category
+	g.taxonomy(t, db)
 	edit := func(d *sql.DB) {
 		p := path()
 		switch rn.Intn(12) {
@@ -167,32 +164,6 @@ func TestIndexAnswersLikeSQL(t *testing.T) {
 	startLibraryIndex(db)
 	waitForIndex(t, db)
 
-	predicate := func() Predicate {
-		p := Predicate{Exclude: rn.Intn(4) == 0, Join: pick("", "AND", "OR"), Any: rn.Intn(4) == 0}
-		switch rn.Intn(10) {
-		case 0, 1, 2, 3:
-			p.Type, p.Value = "tag", labels[rn.Intn(len(labels))]
-			if rn.Intn(5) == 0 {
-				p.Unresolved, p.Value = true, pick("CAT", "black_CAT", "nope")
-			} else if rn.Intn(5) == 0 {
-				p.Namespace = pick("suggested", "Other")
-			}
-		case 4:
-			p.Type, p.Value, p.Namespace = "tagword", pick("cat", "NIER", "big", "100%"), pick("", "suggested")
-		case 5:
-			p.Type, p.Value = pick("title", "term"), pick("cat", "IMG 1", "_", "SKY", "É", "é", "%", ".jpg")
-		case 6:
-			p.Type, p.Value = "path", pick("pics", `C:\P`, "Cat 100", "x_y", "Ünï", "%")
-		case 7:
-			p.Type, p.Value = "orientation", pick("landscape", "Portrait", "square", "round")
-			p.Exclude = p.Exclude && rn.Intn(2) == 0
-		case 8:
-			p.Type, p.Value = "category", pick("Suggested", "Other", "Scenes", "None")
-		case 9:
-			p.Type, p.Value, p.Resolved = "similar", "x", []string{path(), path(), path(), path()}
-		}
-		return p
-	}
 	indexed := 0
 	for i := 0; i < 3000; i++ {
 		if i%3 == 0 {
@@ -202,11 +173,8 @@ func TestIndexAnswersLikeSQL(t *testing.T) {
 				edit(other)
 			}
 		}
-		preds := []Predicate{}
-		for n := rn.Intn(5); n > 0; n-- {
-			preds = append(preds, predicate())
-		}
-		if compareIndex(t, db, preds, pick("AND", "OR", "LINE", "")) {
+		preds, mode := g.search()
+		if compareIndex(t, db, preds, mode) {
 			indexed++
 		}
 	}
@@ -220,8 +188,10 @@ func pickCreated(rn *rand.Rand) any {
 }
 
 // Cases SQL answers in its own way, or that the index can't follow one by one.
-func TestIndexStandsAside(t *testing.T) {
-	db, other := indexedLibrary(t)
+func TestIndexStandsAside(t *testing.T) { onBothLayouts(t, indexStandsAside) }
+
+func indexStandsAside(t *testing.T, compact bool) {
+	db, other := indexedLibrary(t, compact)
 	mustExec(t, db, `INSERT INTO media (path, mtime) VALUES ('/a.jpg', 1), ('/b.jpg', 2)`)
 	mustExec(t, db, `INSERT INTO media_tag_by_category VALUES ('/a.jpg', 'sky', 'Suggested', NULL, 0, 1)`)
 	startLibraryIndex(db)
@@ -234,8 +204,9 @@ func TestIndexStandsAside(t *testing.T) {
 		t.Error("descriptions aren't in the index")
 	}
 
+	// On a compact library the file is added along with its tag.
 	mustExec(t, other, `INSERT INTO media_tag_by_category VALUES ('/gone.jpg', 'sky', 'Suggested', NULL, 0, 1)`)
-	if compareIndex(t, db, sky, "AND") {
+	if compareIndex(t, db, sky, "AND") != compact {
 		t.Error("answered although a tagged file has no row")
 	}
 	mustExec(t, other, `DELETE FROM media_tag_by_category WHERE media_path = '/gone.jpg'`)
@@ -262,8 +233,10 @@ func TestIndexStandsAside(t *testing.T) {
 }
 
 // Tagging a file many times writes one entry, and read entries are dropped.
-func TestChangeListStaysShort(t *testing.T) {
-	db, _ := indexedLibrary(t)
+func TestChangeListStaysShort(t *testing.T) { onBothLayouts(t, changeListStaysShort) }
+
+func changeListStaysShort(t *testing.T, compact bool) {
+	db, _ := indexedLibrary(t, compact)
 	mustExec(t, db, `INSERT INTO media (path, mtime) VALUES ('/a.jpg', 1)`)
 	startLibraryIndex(db)
 	waitForIndex(t, db)
@@ -295,8 +268,10 @@ func TestChangeListStaysShort(t *testing.T) {
 
 // What the desktop viewer relies on: an answer from the index for its own
 // library, and 409 for anything it should search itself.
-func TestQueryForTheViewersLibrary(t *testing.T) {
-	db, _ := indexedLibrary(t)
+func TestQueryForTheViewersLibrary(t *testing.T) { onBothLayouts(t, queryForTheViewersLibrary) }
+
+func queryForTheViewersLibrary(t *testing.T, compact bool) {
+	db, _ := indexedLibrary(t, compact)
 	mustExec(t, db, `INSERT INTO media (path, mtime) VALUES ('/a.jpg', 1), ('/b.jpg', 2)`)
 	mustExec(t, db, `INSERT INTO media_tag_by_category VALUES ('/a.jpg', 'sky', 'Suggested', NULL, 0, 1)`)
 	var file string
