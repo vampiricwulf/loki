@@ -1,6 +1,7 @@
 // Platform abstraction layer
 // Detects Electron vs Web and routes calls accordingly
 import { ensureLineSearch, needsLineMode } from './line-support';
+import { indexedSearch } from './indexed-search';
 
 export const isElectron =
   typeof window !== 'undefined' &&
@@ -668,9 +669,29 @@ if (isElectron) {
         p.value !== ''
     );
     if (!hasVisual) {
-      // Normal queries stay on the fast local SQLite path. Main runs them on
-      // an interruptible per-window lane and answers a superseded/cancelled
-      // request with { cancelled: true } (media-query-lanes.ts).
+      // A running media server answers these from memory.
+      visualQueryAbortRef?.abort();
+      const search = new AbortController();
+      visualQueryAbortRef = search;
+      try {
+        const library = await indexedSearch({
+          base: mediaServerBase,
+          token: authToken,
+          library: (store.get('dbPath', '') as string) || '',
+          predicates,
+          mode,
+          signal: search.signal,
+        });
+        if (library) return { library, cursor: 0 };
+      } catch {
+        throw new QueryCancelledError();
+      } finally {
+        if (visualQueryAbortRef === search) visualQueryAbortRef = null;
+      }
+      if (search.signal.aborted) throw new QueryCancelledError();
+      // Otherwise main runs them on an interruptible per-window lane and
+      // answers a superseded/cancelled request with { cancelled: true }
+      // (media-query-lanes.ts).
       const res = await electronLoadMediaByQuery(predicates, mode);
       if (res?.cancelled) throw new QueryCancelledError();
       return res;
