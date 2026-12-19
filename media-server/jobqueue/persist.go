@@ -1,7 +1,9 @@
 package jobqueue
 
 import (
+	"fmt"
 	"log"
+	"slices"
 	"time"
 )
 
@@ -114,4 +116,44 @@ func (q *Queue) Close() {
 		}
 		q.flushDirty(true)
 	})
+}
+
+// logEnd is how many lines of a finished job's log are kept at either end: how
+// it started and how it went. A run over a whole library logs a line or more
+// per file, and every one of them was loaded into memory on every start.
+const logEnd = 500
+
+const linesLeftOut = "… %d lines left out …"
+
+// shortenLogLocked drops the middle of a finished job's log.
+func (q *Queue) shortenLogLocked(job *Job) {
+	switch job.State {
+	case StateCompleted, StateCancelled, StateError:
+	default:
+		return
+	}
+	if len(job.Stdout) <= 2*logEnd+1 || len(job.OutputFiles) == 0 && q.logAwaitedLocked(job.ID) {
+		return
+	}
+	left := len(job.Stdout) - 2*logEnd
+	var before int
+	if n, _ := fmt.Sscanf(job.Stdout[logEnd], linesLeftOut, &before); n == 1 {
+		left += before - 1 // shortened before, and it logged some more
+	}
+	short := make([]string, 0, 2*logEnd+1)
+	short = append(short, job.Stdout[:logEnd]...)
+	short = append(short, fmt.Sprintf(linesLeftOut, left))
+	job.Stdout = append(short, job.Stdout[len(job.Stdout)-logEnd:]...)
+}
+
+// logAwaitedLocked tells whether a job in the list takes this job's log as its
+// input, as ClaimJob does for jobs without output files. One that is done
+// counts as well: it can be copied and run again.
+func (q *Queue) logAwaitedLocked(id string) bool {
+	for _, j := range q.Jobs {
+		if slices.Contains(j.Dependencies, id) {
+			return true
+		}
+	}
+	return false
 }

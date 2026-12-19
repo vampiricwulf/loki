@@ -411,6 +411,7 @@ func (q *Queue) saveJobToDB(job *Job) error {
 }
 
 func (q *Queue) writeJobToDB(job *Job) error {
+	q.shortenLogLocked(job)
 	if q.Db == nil {
 		return nil // No database connection
 	}
@@ -632,6 +633,14 @@ func (q *Queue) loadJobsFromDB() error {
 			if err := q.saveJobToDB(j); err != nil {
 				log.Printf("failed to persist interrupt decision for job %s: %v", id, err)
 			}
+		}
+	}
+
+	// Logs from before they were shortened. The flusher saves them.
+	for id, j := range q.Jobs {
+		lines := len(j.Stdout)
+		if q.shortenLogLocked(j); len(j.Stdout) < lines {
+			q.markDirtyLocked(id)
 		}
 	}
 
