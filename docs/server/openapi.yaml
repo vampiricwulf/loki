@@ -13435,10 +13435,21 @@ paths:
                       type: array
                       items:
                         type: string
+                  copies:
+                    type: array
+                    description: >-
+                      For each path in `sets`, the place in its set (from 0) of the first file with the
+                      same contents: its own place if there is none before it. Contents are compared by
+                      stored hash and size, and a file without a hash is like no other.
+                    items:
+                      type: array
+                      items:
+                        type: integer
                 required:
                   - runAt
                   - threshold
                   - sets
+                  - copies
         '405':
           description: >-
             Method other than GET. The body is `{"error": "..."}` but is sent with `Content-Type: text/plain`.
@@ -13496,6 +13507,11 @@ paths:
                         score:
                           type: number
                           description: Cosine similarity, 0 to 1.
+                        copyOf:
+                          type: string
+                          description: >-
+                            The first file with the same stored hash and size: the one asked about, or
+                            an item before this one. Left out if there is none.
                       required:
                         - path
                         - score

@@ -26,17 +26,20 @@ export default function SimilarSetsLoader() {
       const mine = newest;
       try {
         const answer = (await invoke('load-similar-sets', [])) as
-          | (Omit<RawSimilarSets, 'sets'> & { sets: string | string[][] })
+          | (Omit<RawSimilarSets, 'sets' | 'copies'> & {
+              sets: string | string[][];
+              copies?: string | number[][];
+            })
           | undefined;
         // An older load, or one for a database closed since.
         if (!answer || mine !== newest) return;
-        const sets =
-          typeof answer.sets === 'string'
-            ? JSON.parse(answer.sets)
-            : answer.sets;
+        const parsed = <T,>(value: string | T): T =>
+          typeof value === 'string' ? JSON.parse(value) : value;
+        const sets = parsed(answer.sets);
+        const copies = answer.copies && parsed(answer.copies);
         libraryService.send({
           type: 'SIMILAR_SETS_LOADED',
-          data: { ...answer, sets },
+          data: { ...answer, sets, copies },
         });
       } catch (err) {
         // Without sets every file is listed on its own.

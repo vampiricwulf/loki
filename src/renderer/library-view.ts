@@ -20,6 +20,7 @@ export type ViewContext = {
     filters: FilterOption;
     sortBy: SortByOption;
     groupSimilar?: boolean;
+    similarHideCopies?: boolean;
   };
   /** The search the library came from. */
   settledQuery?: Query;
@@ -76,10 +77,17 @@ export function libraryView(context: ViewContext): Item[] {
   return collapsed(context)?.items ?? fullView(context);
 }
 
-/** How many listed files `item` stands for, itself included. */
+/**
+ * How many listed files `item` stands for, itself included: as many as the
+ * side bar shows, so without exact copies if those are hidden.
+ */
 export function similarCount(context: ViewContext, item: Item): number {
   if (item.timeStamp) return 1;
-  return collapsed(context)?.counts.get(item.path) ?? 1;
+  const view = collapsed(context);
+  const counts = context.settings.similarHideCopies
+    ? view?.distinct
+    : view?.counts;
+  return counts?.get(item.path) ?? 1;
 }
 
 /** "40 items (312 files)", or "40 items" when none of them hides a file. */

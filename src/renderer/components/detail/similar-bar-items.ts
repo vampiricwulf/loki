@@ -33,6 +33,27 @@ export function setSimilar(
   };
 }
 
+/**
+ * `paths` without `opened` and without exact copies of it or of one before.
+ * Each of `firstOf` gives the first copy of a file it knows; the stored sets
+ * and the live lookup may name different ones.
+ */
+export function withoutCopies(
+  opened: string,
+  paths: string[],
+  firstOf: ((path: string) => string | undefined)[]
+): string[] {
+  const seen = firstOf.map(() => new Set<string>());
+  return [opened, ...paths.filter((p) => p !== opened)]
+    .filter((p) => {
+      const firsts = firstOf.map((of) => of(p));
+      const copy = firsts.some((f, i) => f !== undefined && seen[i].has(f));
+      firsts.forEach((f, i) => f !== undefined && seen[i].add(f));
+      return !copy;
+    })
+    .slice(1);
+}
+
 export function showSimilar(
   view: SimilarView | null,
   path: string,

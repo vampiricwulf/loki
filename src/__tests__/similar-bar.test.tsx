@@ -4,7 +4,8 @@ import { indexSimilarSets } from '../renderer/similar-sets';
 const mockSend = jest.fn();
 const mockContext: any = {};
 jest.mock('@xstate/react', () => ({
-  useSelector: (_s: unknown, selector: any) => selector({ context: mockContext }),
+  useSelector: (_s: unknown, selector: any) =>
+    selector({ context: mockContext }),
 }));
 jest.mock('../renderer/state', () => ({
   __esModule: true,
@@ -83,6 +84,36 @@ test('the stored set is there at once, the lookup adds to it once the user rests
   expect(filesSent().pop()).toEqual(['c.png', 'a.png', 'b.png']);
 });
 
+test('exact copies are left out, unless the setting is off', async () => {
+  mockContext.settings = { ...mockContext.settings, similarHideCopies: true };
+  mockContext.similarSets = indexSimilarSets({
+    runAt: 1,
+    threshold: 98,
+    sets: [['a.png', 'b.png', 'd.png', 'd2.png']],
+    copies: [[0, 0, 2, 2]],
+  });
+  fetchMock.mockImplementation(() =>
+    Promise.resolve({
+      ok: true,
+      json: () =>
+        Promise.resolve({
+          items: [
+            { path: 'new.png' },
+            { path: 'copy.png', copyOf: 'b.png' },
+            { path: 'new2.png', copyOf: 'new.png' },
+          ],
+        }),
+    })
+  );
+  const { rerender } = render(<SimilarBar opened="b.png" />);
+  expect(filesSent()).toEqual([['d.png']]);
+  await wait(1000);
+  expect(filesSent().pop()).toEqual(['new.png', 'd.png']);
+  mockContext.settings = { ...mockContext.settings, similarHideCopies: false };
+  rerender(<SimilarBar opened="b.png" />);
+  expect(filesSent().pop()).toHaveLength(4);
+});
+
 test('moving on quickly asks nothing for the files passed', async () => {
   const { rerender } = render(<SimilarBar opened="b.png" />);
   await wait(50);
@@ -112,13 +143,19 @@ test('videos, and a bar switched off, look nothing up', async () => {
 
 // The thumbnail made for a GIF is a short MP4, which an <img> can't show.
 test('a GIF is previewed by the video player, other files as images', () => {
-  mockContext.similarView = { opened: 'b.png', paths: ['b.png', 'a.GIF'], shown: null };
+  mockContext.similarView = {
+    opened: 'b.png',
+    paths: ['b.png', 'a.GIF'],
+    shown: null,
+  };
   const { container } = render(<SimilarBar opened="b.png" />);
   const videos = Array.from(container.querySelectorAll('video'));
   expect(videos.map((v) => [v.dataset.path, v.dataset.cache])).toEqual([
     ['a.GIF', 'thumbnail_path_600'],
   ]);
-  expect(Array.from(container.querySelectorAll('img')).map((i) => i.alt)).toEqual(['b.png']);
+  expect(
+    Array.from(container.querySelectorAll('img')).map((i) => i.alt)
+  ).toEqual(['b.png']);
 });
 
 test('shows the files with the current one marked; a click shows one', () => {
@@ -154,7 +191,10 @@ test('with the list over the whole window there is no bar; it returns with the i
   const { container } = render(<SimilarBar opened="b.png" />);
   const area = container.firstChild as HTMLElement;
   const width = (w: number) => {
-    Object.defineProperty(area, 'clientWidth', { value: w, configurable: true });
+    Object.defineProperty(area, 'clientWidth', {
+      value: w,
+      configurable: true,
+    });
     act(() => resized());
   };
   width(0);

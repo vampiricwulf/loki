@@ -5,7 +5,7 @@ import { GlobalStateContext } from '../../state';
 import { mediaServerBase } from '../../platform';
 import { Image } from '../media-viewers/image';
 import { Video } from '../media-viewers/video';
-import { barWindow } from './similar-bar-items';
+import { barWindow, withoutCopies } from './similar-bar-items';
 import './similar-bar.css';
 
 // Moving through the library passes files faster than a lookup answers: only
@@ -42,6 +42,10 @@ export default function SimilarBar({ opened, covered = false }: Props) {
     libraryService,
     (state) => state.context.settings.similarThreshold
   );
+  const hideCopies = useSelector(
+    libraryService,
+    (state) => state.context.settings.similarHideCopies
+  );
   const sets = useSelector(
     libraryService,
     (state) => state.context.similarSets
@@ -75,7 +79,21 @@ export default function SimilarBar({ opened, covered = false }: Props) {
       libraryService.send('SIMILAR_CLOSE');
       return undefined;
     }
-    libraryService.send('SIMILAR_FILES', { opened, paths: stored });
+    const inSet = (path: string) => {
+      const at = sets?.byPath.get(path);
+      return at && sets?.sets[at.set][at.first];
+    };
+    const show = (paths: string[], near?: Map<string, string>) =>
+      libraryService.send('SIMILAR_FILES', {
+        opened,
+        paths: hideCopies
+          ? withoutCopies(opened, paths, [
+              inSet,
+              (p) => near && (p === opened ? p : near.get(p)),
+            ])
+          : paths,
+      });
+    show(stored);
     if (!applies) return undefined;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
@@ -91,14 +109,14 @@ export default function SimilarBar({ opened, covered = false }: Props) {
           }
         );
         if (!res.ok) return;
-        const { items } = (await res.json()) as { items: { path: string }[] };
+        const { items } = (await res.json()) as {
+          items: { path: string; copyOf?: string }[];
+        };
         if (controller.signal.aborted) return;
         const near = items.map((item) => item.path);
         const found = new Set(near);
-        libraryService.send('SIMILAR_FILES', {
-          opened,
-          paths: [...near, ...stored.filter((p) => !found.has(p))],
-        });
+        const firsts = new Map(items.map((i) => [i.path, i.copyOf || i.path]));
+        show([...near, ...stored.filter((p) => !found.has(p))], firsts);
       } catch {
         // No server, or the user moved on: the stored set stands.
       }
@@ -111,6 +129,8 @@ export default function SimilarBar({ opened, covered = false }: Props) {
     applies,
     opened,
     stored,
+    sets,
+    hideCopies,
     threshold,
     authToken,
     visible,

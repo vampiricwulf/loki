@@ -35,6 +35,13 @@ func similarSetsHandler(deps *Dependencies) http.HandlerFunc {
 	}
 }
 
+type similarNearItem struct {
+	tasks.SimilarHit
+	// CopyOf is the first file with the same contents: the one asked about or
+	// an item before this one. Empty if there is none.
+	CopyOf string `json:"copyOf,omitempty"`
+}
+
 func similarNearHandler(deps *Dependencies) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -59,9 +66,19 @@ func similarNearHandler(deps *Dependencies) http.HandlerFunc {
 			httpError(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		if items == nil {
-			items = []tasks.SimilarHit{}
+		paths := []string{path}
+		for _, it := range items {
+			paths = append(paths, it.Path)
 		}
-		writeJSON(w, map[string]any{"items": items})
+		copyOf, err := media.CopyOf(r.Context(), deps.DB, paths)
+		if err != nil {
+			httpError(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		near := make([]similarNearItem, len(items))
+		for i, it := range items {
+			near[i] = similarNearItem{SimilarHit: it, CopyOf: copyOf[it.Path]}
+		}
+		writeJSON(w, map[string]any{"items": near})
 	}
 }

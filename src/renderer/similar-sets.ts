@@ -11,17 +11,24 @@ export type RawSimilarSets = {
   threshold: number;
   /** Each set's paths, the one that should stand for it first. */
   sets: string[][];
+  /**
+   * For each path in `sets`, the place in its set of the first file with the
+   * same contents, its own if there is none before it. Not from older servers.
+   */
+  copies?: number[][];
 };
 
 export type SimilarSets = RawSimilarSets & {
-  /** path -> its set's index and its place in the set. */
-  byPath: Map<string, { set: number; rank: number }>;
+  /** path -> its set's index, its place in the set, and its first copy's. */
+  byPath: Map<string, { set: number; rank: number; first: number }>;
 };
 
 export function indexSimilarSets(raw: RawSimilarSets): SimilarSets {
-  const byPath = new Map<string, { set: number; rank: number }>();
+  const byPath: SimilarSets['byPath'] = new Map();
   raw.sets.forEach((paths, set) =>
-    paths.forEach((path, rank) => byPath.set(path, { set, rank }))
+    paths.forEach((path, rank) =>
+      byPath.set(path, { set, rank, first: raw.copies?.[set]?.[rank] ?? rank })
+    )
   );
   return { ...raw, byPath };
 }
@@ -30,6 +37,8 @@ export type Collapsed = {
   items: Item[];
   /** path -> how many files its item stands for; only those with two or more. */
   counts: Map<string, number>;
+  /** The same with files that are exact copies counted once. */
+  distinct: Map<string, number>;
 };
 
 /**
@@ -38,7 +47,12 @@ export type Collapsed = {
  * as they are; hiding them would hide the mark.
  */
 export function collapseSimilar(list: Item[], sets: SimilarSets): Collapsed {
-  type Best = { item: Item; rank: number; paths: Set<string> };
+  type Best = {
+    item: Item;
+    rank: number;
+    paths: Set<string>;
+    firsts: Set<number>;
+  };
   const bySet = new Map<number, Best>();
   for (const item of list) {
     const at = item.timeStamp ? undefined : sets.byPath.get(item.path);
@@ -49,9 +63,11 @@ export function collapseSimilar(list: Item[], sets: SimilarSets): Collapsed {
           item,
           rank: at.rank,
           paths: new Set([item.path]),
+          firsts: new Set([at.first]),
         });
       } else {
         best.paths.add(item.path);
+        best.firsts.add(at.first);
         if (at.rank < best.rank) {
           best.rank = at.rank;
           best.item = item;
@@ -60,14 +76,16 @@ export function collapseSimilar(list: Item[], sets: SimilarSets): Collapsed {
     }
   }
   const counts = new Map<string, number>();
-  bySet.forEach(({ item, paths }) => {
+  const distinct = new Map<string, number>();
+  bySet.forEach(({ item, paths, firsts }) => {
     if (paths.size > 1) counts.set(item.path, paths.size);
+    if (firsts.size > 1) distinct.set(item.path, firsts.size);
   });
-  if (counts.size === 0) return { items: list, counts };
+  if (counts.size === 0) return { items: list, counts, distinct };
   const items = list.filter((item) => {
     const at = item.timeStamp ? undefined : sets.byPath.get(item.path);
     const best = at && bySet.get(at.set);
     return !best || best.paths.size < 2 || best.item === item;
   });
-  return { items, counts };
+  return { items, counts, distinct };
 }

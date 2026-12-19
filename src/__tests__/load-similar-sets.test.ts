@@ -11,7 +11,7 @@ let db: Database;
 beforeEach(async () => {
   db = new Database(':memory:');
   await db.run(
-    'CREATE TABLE media (path TEXT PRIMARY KEY, width INTEGER, height INTEGER, size INTEGER)'
+    'CREATE TABLE media (path TEXT PRIMARY KEY, width INTEGER, height INTEGER, size INTEGER, hash TEXT)'
   );
   await db.run(
     'CREATE TABLE media_tag_by_category (media_path TEXT, tag_label TEXT, category_label TEXT)'
@@ -33,19 +33,69 @@ const add = async (
   dims: (number | null)[] | null = [10, 10, 1]
 ) => {
   if (dims)
-    await db.run('INSERT INTO media VALUES (?, ?, ?, ?)', [path, ...dims]);
+    await db.run(
+      'INSERT INTO media (path, width, height, size) VALUES (?, ?, ?, ?)',
+      [path, ...dims]
+    );
   await db.run('INSERT INTO similar_member VALUES (?, ?)', [path, set]);
 };
 
 const load = async () => {
   const answer = await loadSimilarSets(db)();
-  return { ...answer, sets: JSON.parse(answer.sets) };
+  return {
+    ...answer,
+    sets: JSON.parse(answer.sets),
+    copies: JSON.parse(answer.copies),
+  };
 };
 
 test('a library the job never ran on has no sets', async () => {
-  expect(await load()).toEqual({ runAt: 0, threshold: 0, sets: [] });
+  expect(await load()).toEqual({
+    runAt: 0,
+    threshold: 0,
+    sets: [],
+    copies: [],
+  });
   await tables();
-  expect(await load()).toEqual({ runAt: 0, threshold: 0, sets: [] });
+  expect(await load()).toEqual({
+    runAt: 0,
+    threshold: 0,
+    sets: [],
+    copies: [],
+  });
+});
+
+test('copies name the first file with the same hash and size in the set', async () => {
+  await tables();
+  await db.run("INSERT INTO similar_state VALUES (1, 'm', 98, 1)");
+  const files: [string, number, number, string | null][] = [
+    ['big', 1, 90, 'h'],
+    ['a', 1, 50, 'h'],
+    ['aa', 1, 50, 'h'],
+    ['aaa', 1, 50, 'other'],
+    // Not hashed: as far as anyone knows, like no other.
+    ['b1', 1, 40, null],
+    ['b22', 1, 40, null],
+    ['c1', 1, 30, ''],
+    ['c22', 1, 30, ''],
+    // The same contents in another set.
+    ['x', 2, 50, 'h'],
+    ['xx', 2, 50, 'h'],
+  ];
+  for (const [path, set, size, hash] of files) {
+    await add(path, set, [10, 10, size]); // eslint-disable-line no-await-in-loop
+    await db.run('UPDATE media SET hash = ? WHERE path = ?', [hash, path]); // eslint-disable-line no-await-in-loop
+  }
+  const { sets, copies } = await load();
+  const of = new Map(sets.map((s: string[], i: number) => [s[0], i]));
+  const one = of.get('big') as number;
+  const two = of.get('x') as number;
+  expect(sets[one]).toHaveLength(8);
+  const firsts = sets[one].map(
+    (_: string, i: number) => sets[one][copies[one][i]]
+  );
+  expect(firsts).toEqual(sets[one].map((p: string) => (p === 'aa' ? 'a' : p)));
+  expect(copies[two]).toEqual([0, 0]);
 });
 
 test('each set lists the most pixels first, then the bigger file, then the shorter path', async () => {
@@ -57,7 +107,11 @@ test('each set lists the most pixels first, then the bigger file, then the short
   await add('b-copy', 2, [20, 20, 5]);
   await add('b', 2, [20, 20, 5]);
   await add('b-heavy', 2, [20, 20, 6]);
-  const { sets, ...rest } = await load();
+  const { sets, copies, ...rest } = await load();
+  expect(copies).toEqual([
+    [0, 1, 2],
+    [0, 1, 2],
+  ]);
   expect(rest).toEqual({ runAt: 1700000000, threshold: 98 });
   expect(sets).toHaveLength(2);
   expect(sets).toEqual(

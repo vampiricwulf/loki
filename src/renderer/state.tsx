@@ -849,6 +849,7 @@ const getInitialContext = (): LibraryState => {
     ['groupSimilar', true],
     ['similarBar', 'right'],
     ['similarThreshold', 98],
+    ['similarHideCopies', true],
     ['incrementCursor', 'arrowright'],
     ['previousSimilar', 'arrowup'],
     ['nextSimilar', 'arrowdown'],
@@ -1014,6 +1015,7 @@ const getInitialContext = (): LibraryState => {
       groupSimilar: batched['groupSimilar'] as boolean,
       similarBar: batched['similarBar'] as Settings['similarBar'],
       similarThreshold: batched['similarThreshold'] as number,
+      similarHideCopies: batched['similarHideCopies'] as boolean,
     },
     hotKeys: {
       incrementCursor: batched['incrementCursor'] as string,

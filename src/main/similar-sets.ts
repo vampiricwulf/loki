@@ -32,11 +32,19 @@ const CENSOR_LEVEL_SQL = `SELECT media_path, CASE
 // The ranking is media-server/media/similar_sets.go's. The app ships SQLite
 // 3.41, which has no ORDER BY inside an aggregate: the window's running list
 // is whole at the set's last file.
-const SETS_SQL = `SELECT json_group_array(json(paths)) AS sets FROM (
-  SELECT json_group_array(path) OVER (PARTITION BY set_id ORDER BY place) AS paths,
+// `copies` goes with `sets`: the place in the set of the first file with the
+// same hash and size. A file that was never hashed is like no other.
+const SETS_SQL = `SELECT json_group_array(json(paths)) AS sets,
+  json_group_array(json(firsts)) AS copies
+FROM (
+  SELECT json_group_array(path) OVER running AS paths,
+    json_group_array(first - 1) OVER running AS firsts,
     place, files
+  FROM (SELECT set_id, path, place, files,
+    CASE WHEN hash <> '' AND size > 0
+      THEN MIN(place) OVER (PARTITION BY set_id, hash, size) ELSE place END AS first
   FROM (
-    SELECT s.set_id, s.media_path AS path,
+    SELECT s.set_id, s.media_path AS path, m.hash, m.size,
       ROW_NUMBER() OVER ranked AS place,
       COUNT(*) OVER (PARTITION BY s.set_id) AS files
     FROM similar_member s JOIN media m ON m.path = s.media_path
@@ -45,16 +53,17 @@ const SETS_SQL = `SELECT json_group_array(json(paths)) AS sets FROM (
       COALESCE(c.level, 0),
       COALESCE(m.width, 0) * COALESCE(m.height, 0) DESC,
       COALESCE(m.size, 0) DESC, LENGTH(s.media_path), s.media_path)
-  )
+  ))
+  WINDOW running AS (PARTITION BY set_id ORDER BY place)
 ) WHERE place = files AND files > 1`;
 
 /**
  * The sets of near-identical images the media server's group-similar job
  * stored, or none: the job may never have run, and the tables may be missing.
- * `sets` is JSON text.
+ * `sets` and `copies` are JSON text.
  */
 export const loadSimilarSets = (db: Connection) => async () => {
-  const none = { runAt: 0, threshold: 0, sets: '[]' };
+  const none = { runAt: 0, threshold: 0, sets: '[]', copies: '[]' };
   const tables = await db.get(
     `SELECT COUNT(*) AS n FROM sqlite_master
      WHERE type = 'table' AND name IN ('similar_member', 'similar_state')`
@@ -69,5 +78,6 @@ export const loadSimilarSets = (db: Connection) => async () => {
     runAt: state.runAt,
     threshold: state.threshold,
     sets: row?.sets ?? '[]',
+    copies: row?.copies ?? '[]',
   };
 };

@@ -53,3 +53,42 @@ func TestSimilarSetsAPI(t *testing.T) {
 		t.Errorf("POST = %d", rec.Code)
 	}
 }
+
+// Files with one hash and size are copies; files without a hash never are.
+func TestSimilarSetsAPINamesCopies(t *testing.T) {
+	db := newFacesTestDB(t)
+	deps := &Dependencies{DB: db}
+	model := tasks.ActiveEmbedModel().ID
+	type file struct {
+		path string
+		hash any
+		size int
+	}
+	for _, f := range []file{{"a.png", "h", 5}, {"a2.png", "h", 5}, {"b.png", "h", 4}, {"c.png", nil, 3}, {"c2.png", nil, 3}, {"d.png", "", 2}, {"d2.png", "", 2}} {
+		if _, err := db.Exec(`INSERT INTO media (path, hash, size) VALUES (?, ?, ?)`, f.path, f.hash, f.size); err != nil {
+			t.Fatal(err)
+		}
+		if err := media.UpsertEmbedding(db, f.path, model, []float32{1, 0}, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := media.ReplaceSimilarSets(context.Background(), db, media.SimilarRun{Model: model, Threshold: 98,
+		Sets: [][]string{{"a.png", "a2.png", "b.png", "c.png", "c2.png", "d.png", "d2.png"}}}); err != nil {
+		t.Fatal(err)
+	}
+	var view media.SimilarSetsView
+	decodeJSON(t, dupReq(t, similarSetsHandler(deps), "GET", "/api/similar-sets", "", ""), &view)
+	if want := [][]int{{0, 0, 2, 3, 4, 5, 6}}; !reflect.DeepEqual(view.Copies, want) {
+		t.Errorf("copies = %v of %v, want %v", view.Copies, view.Sets, want)
+	}
+	var near struct{ Items []similarNearItem }
+	decodeJSON(t, dupReq(t, similarNearHandler(deps), "GET", "/api/similar-sets/near?path=a2.png", "", ""), &near)
+	if len(near.Items) != 6 {
+		t.Fatalf("near = %+v", near.Items)
+	}
+	for _, it := range near.Items {
+		if want := map[string]string{"a.png": "a2.png"}[it.Path]; it.CopyOf != want {
+			t.Errorf("%s is a copy of %q, want %q", it.Path, it.CopyOf, want)
+		}
+	}
+}

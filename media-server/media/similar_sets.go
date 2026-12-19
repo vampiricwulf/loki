@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/stevecastle/shrike/embedvec"
@@ -30,6 +31,9 @@ type SimilarSetsView struct {
 	Threshold float64 `json:"threshold"`
 	// Sets lists each set's paths, the one that stands for it first.
 	Sets [][]string `json:"sets"`
+	// Copies has, for each path in Sets, the place in its set of the first
+	// file with the same contents: its own place if there is none before it.
+	Copies [][]int `json:"copies"`
 }
 
 func initSimilarSchema(db *sql.DB) error {
@@ -152,7 +156,7 @@ const censorLevelSQL = `SELECT media_path, CASE
 // similarSetsSQL ranks each set: least censored, then most pixels, then the larger file, then the
 // shorter path. The join drops files the desktop app removed, which knows
 // nothing of this table. src/main/similar-sets.ts holds the same query.
-const similarSetsSQL = `SELECT s.set_id, s.media_path
+const similarSetsSQL = `SELECT s.set_id, s.media_path, COALESCE(m.hash, ''), COALESCE(m.size, 0)
 	FROM similar_member s JOIN media m ON m.path = s.media_path
 	LEFT JOIN (` + censorLevelSQL + `) c ON c.media_path = s.media_path
 	ORDER BY s.set_id, COALESCE(c.level, 0), COALESCE(m.width, 0) * COALESCE(m.height, 0) DESC,
@@ -160,7 +164,7 @@ const similarSetsSQL = `SELECT s.set_id, s.media_path
 
 // SimilarSets returns every set that still has two files or more.
 func SimilarSets(ctx context.Context, db *sql.DB) (SimilarSetsView, error) {
-	view := SimilarSetsView{Sets: [][]string{}}
+	view := SimilarSetsView{Sets: [][]string{}, Copies: [][]int{}}
 	err := db.QueryRowContext(ctx, `SELECT threshold, run_at FROM similar_state`).Scan(&view.Threshold, &view.RunAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return view, nil
@@ -174,25 +178,82 @@ func SimilarSets(ctx context.Context, db *sql.DB) (SimilarSetsView, error) {
 	}
 	defer rows.Close()
 	var set []string
+	var copies []int
+	first := map[contents]int{}
 	current := int64(-1)
 	flush := func() {
 		if len(set) > 1 {
 			view.Sets = append(view.Sets, set)
+			view.Copies = append(view.Copies, copies)
 		}
-		set = nil
+		set, copies = nil, nil
+		clear(first)
 	}
 	for rows.Next() {
 		var id int64
 		var p string
-		if err := rows.Scan(&id, &p); err != nil {
+		var c contents
+		if err := rows.Scan(&id, &p, &c.hash, &c.size); err != nil {
 			return view, err
 		}
 		if id != current {
 			flush()
 			current = id
 		}
-		set = append(set, p)
+		at, seen := first[c]
+		if !seen || !c.known() {
+			at = len(set)
+			first[c] = at
+		}
+		set, copies = append(set, p), append(copies, at)
 	}
 	flush()
 	return view, rows.Err()
+}
+
+// contents is what the library knows a file's contents by: the hash covers
+// the first 3 MB. That is enough to leave a file out of a view, not to act on.
+type contents struct {
+	hash string
+	size int64
+}
+
+// known is false before the file was hashed; such a file is like no other.
+func (c contents) known() bool { return c.hash != "" && c.size > 0 }
+
+// CopyOf gives, for each of paths that has the same contents as one before it,
+// the first such path.
+func CopyOf(ctx context.Context, db *sql.DB, paths []string) (map[string]string, error) {
+	args := make([]any, len(paths))
+	for i, p := range paths {
+		args[i] = p
+	}
+	rows, err := db.QueryContext(ctx, `SELECT path, COALESCE(hash, ''), COALESCE(size, 0) FROM media WHERE path IN (`+
+		strings.TrimSuffix(strings.Repeat("?,", len(paths)), ",")+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	of := make(map[string]contents, len(paths))
+	for rows.Next() {
+		var p string
+		var c contents
+		if err := rows.Scan(&p, &c.hash, &c.size); err != nil {
+			return nil, err
+		}
+		of[p] = c
+	}
+	first, out := map[contents]string{}, map[string]string{}
+	for _, p := range paths {
+		c := of[p]
+		if !c.known() {
+			continue
+		}
+		if f, seen := first[c]; seen {
+			out[p] = f
+		} else {
+			first[c] = p
+		}
+	}
+	return out, rows.Err()
 }

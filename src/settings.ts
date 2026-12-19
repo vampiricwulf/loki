@@ -69,7 +69,8 @@ export type SettingKey =
   | 'showNewJobOutput'
   | 'groupSimilar'
   | 'similarBar'
-  | 'similarThreshold';
+  | 'similarThreshold'
+  | 'similarHideCopies';
 
 export type LayoutModeOption = 'grid' | 'masonry';
 
@@ -114,6 +115,7 @@ export type Settings = {
   groupSimilar: boolean;
   similarBar: SimilarBarOption;
   similarThreshold: number;
+  similarHideCopies: boolean;
 };
 
 export const SCALE_MODES = {
@@ -687,6 +689,23 @@ export const SIMILAR_THRESHOLD = {
   },
 };
 
+// Leaves exact copies out of the bar and of the number on a library item.
+export const SIMILAR_HIDE_COPIES = {
+  title: 'Hide Exact Matches',
+  reload: false,
+  display: 'general',
+  options: {
+    yes: {
+      label: 'Yes',
+      value: true,
+    },
+    no: {
+      label: 'No',
+      value: false,
+    },
+  },
+};
+
 // Shows the media description as a closed-caption-style overlay across the
 // bottom of the detail view.
 export const SHOW_DESCRIPTION_OVERLAY = {
@@ -845,4 +864,5 @@ export const SETTINGS: SettingsObject = {
   groupSimilar: GROUP_SIMILAR,
   similarBar: SIMILAR_BAR,
   similarThreshold: SIMILAR_THRESHOLD,
+  similarHideCopies: SIMILAR_HIDE_COPIES,
 };
