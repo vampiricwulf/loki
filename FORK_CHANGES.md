@@ -85,7 +85,7 @@ Use that feature's commits from the table, in the order shown. For example, to t
 git cherry-pick -x 94004f6 fc7db26 13834ed a4e7f08
 ```
 
-Within a group the commits build on each other, so take the whole group or a prefix of it. In feature 5, `4d27acc` is the base and the other four add to it. In feature 6, `94004f6` is the base, and `17b9e30` can be left out: it adds two jobs from features 8 and 10 to the example. Feature 7 needs the first two commits of feature 5, because its queries return the modified time. `1865476` is a separate fix that can be taken alone. The commits of feature 7 after `9b15f4a` are fixes to it. Each applies on its own after `9b15f4a`, except that `342518c` needs `1199373`, and `6cbdd43` needs the ones before it. Feature 8 needs feature 7, whose recorded queries its tests check; `a428d52` needs `90a2009`. In feature 10, the server's job (`d730758`) and the helper (`17a5add`) each apply alone; the rest needs feature 7. Features 10 and 11 meet in the key handling, so to take both in full use `d730758 17a5add f7bfbdf b2e331b 1e22568`, in that order, after feature 7. The two commits of feature 12 need nothing else, and `7a12c3b` can be taken without `982daa3`. Feature 4 needs feature 3: without it, `.m4v` and `.avif` files would be skipped for good instead of tagged.
+Within a group the commits build on each other, so take the whole group or a prefix of it. In feature 5, `4d27acc` is the base and the other four add to it. In feature 6, `94004f6` is the base, and `17b9e30` can be left out: it adds two jobs from features 8 and 10 to the example. Feature 7 needs the first two commits of feature 5, because its queries return the modified time. `1865476` is a separate fix that can be taken alone. The commits of feature 7 after `9b15f4a` are fixes to it. Each applies on its own after `9b15f4a`, except that `342518c` needs `1199373`, and `6cbdd43` needs the ones before it. Feature 8 needs feature 7, whose recorded queries its tests check; `a428d52` needs `90a2009`. In feature 10, the server's job (`d730758`) and the helper (`17a5add`) each apply alone; the rest needs feature 7. Features 10 and 11 meet in the key handling, so to take both in full use `d730758 17a5add f7bfbdf b2e331b 1e22568 9f631d1`, in that order, after feature 7. The two commits of feature 12 need nothing else, and `7a12c3b` can be taken without `982daa3`. Feature 4 needs feature 3: without it, `.m4v` and `.avif` files would be skipped for good instead of tagged.
 
 The ONNX workers (`cmd/onnxtag`, `cmd/embed`) are built separately from the server. Features 1 and 4 change them, so they need rebuilding with `media-server/scripts/fetch-bundled-deps.{ps1,sh}` as well as the server.
 
@@ -327,7 +327,7 @@ A library with several sizes, crops or edits of the same picture lists it once, 
 2. Parts hidden by the scene itself (`steam censor`, `hair censor`, `convenient censoring` and the like), or a file tagged both `uncensored` and censored.
 3. Parts covered over (`bar censor`, `mosaic censoring`, plain `censored` and the like).
 
-Within a step the order is as before: most pixels, then the bigger file. A file that hasn't been tagged counts as the first step. It needs `d730758` and `f7bfbdf`, and can be left out.
+Within a step the order is as before: most pixels, then the bigger file. A file that hasn't been tagged counts as the first step. It goes after `f7bfbdf` and doesn't need the side bar. It can be left out.
 
 | Moving with Up and Down | Settings |
 |---|---|
