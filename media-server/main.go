@@ -132,6 +132,9 @@ func switchDatabase(newDBPath string) error {
 	}
 
 	// Open and ping the new DB first to validate
+	if err := media.FinishSwitch(newDBPath); err != nil {
+		return err
+	}
 	newDB, err := dbqueue.Open(sqliteDSN(newDBPath))
 	if err != nil {
 		return fmt.Errorf("failed to open new database: %v", err)
@@ -139,6 +142,10 @@ func switchDatabase(newDBPath string) error {
 	if err := newDB.Ping(); err != nil {
 		newDB.Close()
 		return fmt.Errorf("failed to ping new database: %v", err)
+	}
+	if err := media.CheckVersion(newDB); err != nil {
+		newDB.Close()
+		return err
 	}
 
 	// Initialize schema if tables don't exist
@@ -217,6 +224,9 @@ func initDB() (*sql.DB, error) {
 	currentConfig = cfg
 	dbPath := cfg.DBPath
 	log.Printf("Using database path from config: %s", dbPath)
+	if err := media.FinishSwitch(dbPath); err != nil {
+		return nil, err
+	}
 
 	// A missing file means we are about to create a brand-new EMPTY library -
 	// legitimate on first run, but catastrophic-looking when dbPath silently
@@ -240,6 +250,10 @@ func initDB() (*sql.DB, error) {
 	// Test the connection
 	if err := db.Ping(); err != nil {
 		return nil, fmt.Errorf("failed to ping database: %v", err)
+	}
+	if err := media.CheckVersion(db); err != nil {
+		db.Close()
+		return nil, err
 	}
 
 	// Initialize schema if tables don't exist
@@ -2441,6 +2455,7 @@ func main() {
 	mux.HandleFunc("/tasks", renderer.ApplyMiddlewares(tasksHandler(deps), renderer.RoleAdmin))
 	RegisterDepsRoutes(mux, deps)
 	registerSetupRoutes(mux, deps)
+	registerCompactRoutes(mux, deps)
 	registerEngineRoutes(mux, deps)
 	RegisterVizRoutes(mux, deps)
 	RegisterFacesRoutes(mux, deps)
@@ -2647,7 +2662,7 @@ func main() {
 		Addr: appconfig.Get().ListenAddr(),
 		// Activity tracking wraps everything: user-intent requests feed the
 		// auto-scheduler's "app is in use" signal.
-		Handler: withActivityTracking(withCompression(mux)),
+		Handler: withActivityTracking(withLibraryGate(withCompression(mux))),
 		// Bound how long a client may dribble headers or hold an idle
 		// keep-alive socket. No WriteTimeout: SSE and video streams are
 		// long-lived by design.

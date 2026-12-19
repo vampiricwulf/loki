@@ -2594,6 +2594,51 @@ components:
           items:
             type: number
           description: Present only with `vector=true`.
+    CompactStatus:
+      type: object
+      required:
+        - compact
+        - libraryBytes
+        - oldBytes
+        - freeBytes
+        - canGoBack
+        - jobsRunning
+        - running
+      properties:
+        compact:
+          type: boolean
+        libraryBytes:
+          type: integer
+          description: Size of the library. Like the rest of the sizes, `0` while `running`.
+        oldBytes:
+          type: integer
+          description: Size of the library from before, or after going back of the compact one.
+        freeBytes:
+          type: integer
+          description: Free space on the library's disk.
+        canGoBack:
+          type: boolean
+        jobsRunning:
+          type: boolean
+          description: A conversion can't start while a job runs.
+        running:
+          type: boolean
+        step:
+          type: string
+          description: What a running conversion is doing.
+        stepNumber:
+          type: integer
+        stepCount:
+          type: integer
+        closed:
+          type: boolean
+          description: The library couldn't be opened again. See `error`, and restart the server.
+        error:
+          type: string
+          description: Why the last conversion, or way back, failed.
+        done:
+          type: string
+          description: How the last one ended.
     LibraryStats:
       type: object
       required:
@@ -6069,6 +6114,67 @@ paths:
             text/plain:
               schema:
                 type: string
+  /api/compact:
+    get:
+      tags:
+        - Library Statistics
+      operationId: getCompactStatus
+      summary: Whether the library is compact, and how far a conversion is.
+      description: >
+        A compact library holds the same things in much less space. `/compact` is the page for it.
+      x-access: admin
+      responses:
+        '200':
+          description: The library's layout, or the progress of a running conversion.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompactStatus'
+    post:
+      tags:
+        - Library Statistics
+      operationId: compactLibrary
+      summary: Convert the library to the compact layout, or go back.
+      description: >
+        `convert` writes a compact library beside the one in use, compares the two, and only then
+        lets it take over. `go-back` returns to the library from before that; anything changed since
+        is missing from it. Both close the library until they are done, and answer at once: poll the
+        status, with a login token, since API keys are kept in the library. In the meantime every other
+        request gets a `503`. They fail, with the library as it
+        was, while another program such as the viewer has it open. `cancel` stops a conversion.
+        `delete-old` deletes the library from before, or after going back the compact one.
+      x-access: admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - action
+              properties:
+                action:
+                  type: string
+                  enum:
+                    - convert
+                    - cancel
+                    - go-back
+                    - delete-old
+            example:
+              action: convert
+      responses:
+        '200':
+          description: Started, or done in the case of `delete-old`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompactStatus'
+        '400':
+          description: Unknown action.
+        '409':
+          description: >-
+            A job is running, a conversion is already running (or, to cancel, none is), or the
+            library already has the layout asked for.
   /api/stats:
     get:
       tags:
@@ -19049,6 +19155,23 @@ paths:
             text/plain:
               schema:
                 type: string
+  /compact:
+    get:
+      tags:
+        - HTML Pages
+      operationId: compactPage
+      summary: Compact Library page.
+      description: Shows the library's size, converts it and goes back. Uses `/api/compact`.
+      x-access: admin
+      responses:
+        '200':
+          description: HTML page.
+          content:
+            text/html:
+              schema:
+                type: string
+        '302':
+          description: Browser without a session. Redirects to `/login` (or `/setup`).
   /config:
     get:
       tags:

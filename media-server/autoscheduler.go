@@ -241,7 +241,10 @@ func startAutoScheduler(deps *Dependencies) {
 			ticker := time.NewTicker(schedTick)
 			defer ticker.Stop()
 			for {
-				autoSched.tick()
+				// A job added while the library is closed would be lost.
+				if !libraryClosed() {
+					autoSched.tick()
+				}
 				<-ticker.C
 			}
 		}()

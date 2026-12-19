@@ -94,6 +94,11 @@ func EnsureSearchIndexesAtStartup(db *sql.DB) error {
 	if compact, err := IsCompact(db); err != nil {
 		return err
 	} else if compact {
+		if n, err := RecountTags(ctx, db); err != nil {
+			return err
+		} else if n > 0 {
+			log.Printf("Corrected the number of files of %d tag(s)", n)
+		}
 		return EnsureSearchIndexes(ctx, db, log.Printf)
 	}
 	// The highest rowid stands in for a count, which would read the table.

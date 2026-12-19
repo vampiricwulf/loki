@@ -58,6 +58,29 @@ func (r *Runners) Shutdown() {
 	r.wg.Wait()
 }
 
+// TryStop stops claiming jobs and is true when none is running. A job that was
+// cancelled counts until its task has returned. When it is false, nothing has
+// changed.
+func (r *Runners) TryStop() bool {
+	r.mu.Lock()
+	idle := r.running == 0
+	if idle {
+		r.cancel()
+	}
+	r.mu.Unlock()
+	if idle {
+		r.wg.Wait()
+	}
+	return idle
+}
+
+// Busy tells whether a task is running.
+func (r *Runners) Busy() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.running > 0
+}
+
 // CheckForJobs attempts to claim and run a new job if the runners are not at capacity.
 // This can be called externally or triggered by signals.
 func (r *Runners) CheckForJobs() {
@@ -154,6 +177,9 @@ func (r *Runners) finalizeIfRunning(id string, taskErr error) {
 
 // tryFetchJobAndRun tries to fetch a new job if capacity allows.
 func (r *Runners) tryFetchJobAndRun() {
+	if r.ctx.Err() != nil {
+		return // shut down: the queue may belong to a library that is closed now
+	}
 	job, err := r.queue.ClaimJob()
 	if err != nil || job == nil {
 		// No job available or error encountered.

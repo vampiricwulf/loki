@@ -3,6 +3,7 @@ package runners
 import (
 	"database/sql"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -332,4 +333,43 @@ func TestRunnersFinalizeForgottenJob(t *testing.T) {
 
 	id, _ := q.AddJob("", "test-forgets", nil, "", nil)
 	waitForState(t, q, id, jobqueue.StateCompleted)
+}
+
+// A cancelled job's task can take a while to stop. Until then the runners can't
+// be stopped, and once they are, no other job starts.
+func TestTryStopWaitsForCancelledTasks(t *testing.T) {
+	release, running := make(chan struct{}), make(chan struct{})
+	tasks.RegisterTask("test-slow-stop", "Slow", nil, func(j *jobqueue.Job, q *jobqueue.Queue, r *sync.Mutex) error {
+		close(running)
+		<-release
+		return j.Ctx.Err()
+	})
+	var ran atomic.Int32
+	tasks.RegisterTask("test-counted", "Counted", nil, func(j *jobqueue.Job, q *jobqueue.Queue, r *sync.Mutex) error {
+		ran.Add(1)
+		return q.CompleteJob(j.ID)
+	})
+	q := setupTestQueue(t)
+	r := New(q)
+	defer r.Shutdown()
+	first, _ := q.AddJob("", "test-slow-stop", nil, "", nil)
+	<-running
+	if err := q.CancelJob(first); err != nil {
+		t.Fatal(err)
+	}
+	if r.TryStop() || !r.Busy() {
+		t.Error("stopped while a task was running")
+	}
+	close(release)
+	for !r.TryStop() {
+		time.Sleep(time.Millisecond)
+	}
+	if _, err := q.AddJob("", "test-counted", nil, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	r.CheckForJobs()
+	time.Sleep(50 * time.Millisecond)
+	if n := ran.Load(); n != 0 {
+		t.Errorf("%d jobs started afterwards", n)
+	}
 }

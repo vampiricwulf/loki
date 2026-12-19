@@ -1,0 +1,205 @@
+{{ define "compact" }}
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Compact Library - Lowkey Media Server</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+    <style>
+      .compact-page {
+        max-width: 720px;
+        margin: 0 auto;
+        padding: var(--space-5);
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-4);
+        line-height: 1.5;
+      }
+      .compact-page h1 {
+        font-size: var(--text-lg);
+        margin: 0;
+      }
+      .compact-page p,
+      .compact-page ul {
+        margin: 0;
+        color: var(--text-secondary);
+      }
+      .compact-page dl {
+        display: grid;
+        grid-template-columns: max-content 1fr;
+        gap: 4px var(--space-4);
+        margin: 0;
+      }
+      .compact-page dd {
+        margin: 0;
+        font-family: var(--font-mono);
+      }
+      .compact-page button {
+        padding: 8px 14px;
+        border-radius: var(--radius-md);
+        border: 1px solid var(--border-default);
+        background: var(--bg-surface);
+        color: var(--text-primary);
+        cursor: pointer;
+      }
+      .compact-page button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      .compact-page progress {
+        width: 100%;
+      }
+      .compact-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-3);
+      }
+      #error {
+        color: var(--status-error);
+      }
+      #done {
+        color: var(--status-success);
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    {{ template "topnav" . }}
+    <main class="compact-page">
+      <h1>Compact Library</h1>
+      <p>
+        A compact library holds the same files, tags, people and settings in much
+        less space, and tag searches are quicker. Both programs have to be up to
+        date first: an older viewer or server can't use a compact library.
+      </p>
+      <dl id="library-facts">
+        <dt>This library</dt>
+        <dd id="library">…</dd>
+        <dt id="old-label" hidden></dt>
+        <dd id="old" hidden></dd>
+        <dt>Free on the disk</dt>
+        <dd id="free">…</dd>
+      </dl>
+      <section id="before" hidden>
+        <p>What happens when you start:</p>
+        <ul>
+          <li>The library is closed until it is done, here and in the viewer. Close the viewer first.</li>
+          <li>A new library is written beside the old one, which is only read.</li>
+          <li>Every file, tag and setting in it is compared with the old one. Any difference stops it, and the old library stays in use.</li>
+          <li>The old library is kept until you delete it, and you can go back to it.</li>
+        </ul>
+      </section>
+      <section id="running" hidden>
+        <progress id="progress" max="1"></progress>
+        <p id="step"></p>
+      </section>
+      <p id="error" role="alert" hidden></p>
+      <p id="done" role="status" hidden></p>
+      <p id="wait" hidden></p>
+      <div class="compact-actions">
+        <button id="convert" hidden>Make it compact</button>
+        <button id="cancel" hidden>Cancel</button>
+        <button id="go-back" hidden>Go back to the old library</button>
+        <button id="delete-old" hidden></button>
+      </div>
+    </main>
+    <script>
+      (function () {
+        const $ = (id) => document.getElementById(id);
+        const size = (n) =>
+          n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : (n / 1e6).toFixed(1) + ' MB';
+        const show = (id, on) => ($(id).hidden = !on);
+        const say = (id, text) => {
+          $(id).textContent = text || '';
+          show(id, !!text);
+        };
+        let timer = 0;
+
+        function render(s) {
+          show('running', s.running);
+          show('cancel', s.running && s.stepCount > 0);
+          const idle = !s.running && !s.closed;
+          const left = !s.compact && s.oldBytes > 0;
+          show('before', idle && !s.compact);
+          show('convert', idle && !s.compact);
+          show('library-facts', !s.closed);
+          show('go-back', idle && s.canGoBack);
+          show('delete-old', idle && s.oldBytes > 0);
+          say('error', s.error);
+          say('done', s.done);
+          if (s.running) {
+            $('step').textContent = s.stepCount
+              ? `${s.step} (step ${s.stepNumber} of ${s.stepCount})`
+              : s.step;
+            if (s.stepCount) $('progress').value = (s.stepNumber - 1) / s.stepCount;
+            else $('progress').removeAttribute('value');
+          } else if (idle) {
+            $('library').textContent =
+              size(s.libraryBytes) + (s.compact ? ', compact' : '');
+            $('free').textContent = size(s.freeBytes);
+            const old = s.compact ? 'The old library' : 'The compact library you left';
+            show('old', s.oldBytes > 0);
+            show('old-label', s.oldBytes > 0);
+            $('old-label').textContent = old;
+            $('old').textContent = size(s.oldBytes);
+            $('delete-old').textContent = s.compact
+              ? 'Delete the old library'
+              : 'Delete the compact library';
+            const wait = s.jobsRunning
+              ? 'A job is running.'
+              : left
+                ? 'Delete the compact library you left first.'
+                : '';
+            $('convert').disabled = !!wait;
+            say('wait', s.compact ? '' : wait);
+          }
+          clearTimeout(timer);
+          timer = setTimeout(refresh, s.running ? 1000 : 10000);
+        }
+
+        async function ask(action) {
+          const res = await fetch('/api/compact', action && {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action }),
+          });
+          const text = await res.text();
+          let body;
+          try {
+            body = JSON.parse(text);
+          } catch {
+            body = { error: text };
+          }
+          if (!res.ok) throw new Error(body.error || res.statusText);
+          return body;
+        }
+        async function refresh(action) {
+          try {
+            render(await ask(action));
+          } catch (e) {
+            say('error', e.message);
+            clearTimeout(timer);
+            // Keep the message of a refused action up for a while.
+            timer = setTimeout(refresh, action ? 8000 : 2000);
+          }
+        }
+
+        const questions = {
+          'go-back':
+            'Go back to the old library? Everything changed since it was made compact is missing from it.',
+          'delete-old': 'Delete it for good? This can\'t be undone.',
+        };
+        ['convert', 'cancel', 'go-back', 'delete-old'].forEach((action) => {
+          $(action).onclick = () => {
+            if (!questions[action] || confirm(questions[action])) refresh(action);
+          };
+        });
+        refresh();
+      })();
+    </script>
+  </body>
+</html>
+{{ end }}
