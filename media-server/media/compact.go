@@ -140,9 +140,13 @@ func CreateCompactSchema(ctx context.Context, db *sql.DB) error {
 }
 
 // IsCompact reports whether the library has the compact layout.
-func IsCompact(db *sql.DB) (bool, error) {
+func IsCompact(db *sql.DB) (bool, error) { return isCompact(context.Background(), db) }
+
+func isCompact(ctx context.Context, db interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}) (bool, error) {
 	var version int
-	err := db.QueryRow(`PRAGMA user_version`).Scan(&version)
+	err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version)
 	return version >= CompactVersion, err
 }
 

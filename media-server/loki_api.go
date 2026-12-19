@@ -1787,13 +1787,13 @@ func lokiDeleteTagHandler(deps *Dependencies) http.HandlerFunc {
 		}
 		var removed int64
 		if !runTx(w, deps.DB, func(tx *sql.Tx) error {
-			res, err := tx.Exec("DELETE FROM media_tag_by_category WHERE tag_label = ?", req.Label)
-			if err != nil {
+			// Counted first: RowsAffected is always 0 on a compact library.
+			if err := tx.QueryRow("SELECT COUNT(*) FROM media_tag_by_category WHERE tag_label = ?", req.Label).Scan(&removed); err != nil {
 				return err
 			}
-			removed, _ = res.RowsAffected()
-			_, err = tx.Exec("DELETE FROM tag WHERE label = ?", req.Label)
-			return err
+			return execEach(tx,
+				stmt("DELETE FROM media_tag_by_category WHERE tag_label = ?", req.Label),
+				stmt("DELETE FROM tag WHERE label = ?", req.Label))
 		}) {
 			return
 		}
@@ -2483,10 +2483,10 @@ func lokiCreateAssignmentHandler(deps *Dependencies) http.HandlerFunc {
 				}
 			}
 			for _, p := range paths {
-				if _, err := tx.Exec(`INSERT INTO media_tag_by_category
+				// Not ON CONFLICT, which a compact library's view can't have.
+				if _, err := tx.Exec(`INSERT OR IGNORE INTO media_tag_by_category
 					(media_path, tag_label, category_label, weight, time_stamp, created_at)
-					VALUES (?, ?, ?, ?, ?, strftime('%s','now'))
-					ON CONFLICT(media_path, tag_label, category_label, time_stamp) DO NOTHING`,
+					VALUES (?, ?, ?, ?, ?, strftime('%s','now'))`,
 					p, req.TagLabel, req.CategoryLabel, count, req.TimeStamp); err != nil {
 					return err
 				}

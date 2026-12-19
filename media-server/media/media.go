@@ -1420,6 +1420,10 @@ func RemoveItemsFromDBStream(ctx context.Context, db *sql.DB, paths []string, on
 			for k := 0; k < reps; k++ {
 				stmtArgs = append(stmtArgs, args...)
 			}
+			if s.count == &batchTagsRemoved {
+				// Counted first: RowsAffected is always 0 on a compact library.
+				_ = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM media_tag_by_category WHERE media_path IN (`+in+`)`, args...).Scan(s.count)
+			}
 			res, err := tx.ExecContext(ctx, strings.ReplaceAll(s.sql, "%s", in), stmtArgs...)
 			if err != nil {
 				tx.Rollback()
@@ -1428,7 +1432,7 @@ func RemoveItemsFromDBStream(ctx context.Context, db *sql.DB, paths []string, on
 				result.TagsRemoved = totalTagsRemoved
 				return result, err
 			}
-			if s.count != nil {
+			if s.count != nil && s.count != &batchTagsRemoved {
 				n, _ := res.RowsAffected()
 				*s.count += n
 			}

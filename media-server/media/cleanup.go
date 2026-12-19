@@ -281,9 +281,10 @@ func (r pathRange) where(col, after string, first bool) (string, []any) {
 	return strings.Join(conds, " AND "), args
 }
 
-// existingTables returns the names of the tables in the database.
+// existingTables returns the names of the tables in the database, and of the
+// view that stands in for one in a compact library.
 func existingTables(ctx context.Context, db *sql.DB) (map[string]bool, error) {
-	rows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table'`)
+	rows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type IN ('table', 'view')`)
 	if err != nil {
 		return nil, err
 	}

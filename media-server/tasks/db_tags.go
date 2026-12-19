@@ -71,23 +71,32 @@ func insertTagsForFile(db *sql.DB, filePath string, tags []TagInfo) error {
 	// time. Previously auto-tagged rows left this NULL → they all read as time 0.
 	createdAt := time.Now().Unix()
 	stmt := `INSERT OR IGNORE INTO media_tag_by_category (media_path, tag_label, category_label, time_stamp, created_at) VALUES (?, ?, ?, 0, ?)`
-	inserted := 0
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	// Counting the file's tags before and after gives the ones actually added,
+	// not the ignored duplicates. RowsAffected would too, but is always 0 on a
+	// compact library, where the table is a view.
+	count := func() (n int, err error) {
+		err = tx.QueryRow(`SELECT COUNT(*) FROM media_tag_by_category WHERE media_path = ?`, filePath).Scan(&n)
+		return n, err
+	}
+	before, err := count()
+	if err != nil {
+		return err
+	}
 	for _, t := range tags {
-		res, err := tx.Exec(stmt, filePath, t.Label, t.Category, createdAt)
-		if err != nil {
+		if _, err := tx.Exec(stmt, filePath, t.Label, t.Category, createdAt); err != nil {
 			return fmt.Errorf("failed to insert tag %s/%s: %w", t.Category, t.Label, err)
 		}
-		// RowsAffected is 0 when the row was an ignored duplicate, so this counts
-		// only tags actually added — keeping the cache invalidation below honest.
-		if n, err := res.RowsAffected(); err == nil {
-			inserted += int(n)
-		}
 	}
+	total, err := count()
+	if err != nil {
+		return err
+	}
+	inserted := total - before
 	if err := tx.Commit(); err != nil {
 		return err
 	}
@@ -99,11 +108,8 @@ func insertTagsForFile(db *sql.DB, filePath string, tags []TagInfo) error {
 		// The "with tags" coverage stat counts items with ≥1 tag, so it only
 		// advances when this file went from untagged to tagged. If every tag
 		// the file now carries was inserted just now, this call was that
-		// transition. (PK-indexed count — one cheap lookup per tagged file.)
-		var total int
-		if err := db.QueryRow(
-			`SELECT COUNT(*) FROM media_tag_by_category WHERE media_path = ?`, filePath,
-		).Scan(&total); err == nil && total == inserted {
+		// transition.
+		if before == 0 {
 			notifyProgress(ProgressTags, 1)
 		}
 	}

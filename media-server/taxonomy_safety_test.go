@@ -22,6 +22,11 @@ func fkDeps(t *testing.T) *Dependencies {
 		t.Fatalf("open: %v", err)
 	}
 	t.Cleanup(func() { db.Close() })
+	if taxonomyOnCompact {
+		if err := media.CreateCompactSchema(t.Context(), db); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := media.InitializeSchema(db); err != nil {
 		t.Fatalf("schema: %v", err)
 	}
@@ -37,6 +42,19 @@ func fkDeps(t *testing.T) *Dependencies {
 		}
 	}
 	return &Dependencies{DB: db, Storage: storage.NewRegistry(nil)}
+}
+
+// taxonomyOnCompact makes fkDeps return a compact library.
+var taxonomyOnCompact bool
+
+func TestTaxonomySafety_CompactLibrary(t *testing.T) {
+	taxonomyOnCompact = true
+	defer func() { taxonomyOnCompact = false }()
+	t.Run("move then delete", TestTaxonomySafety_MoveThenDeleteCategoryKeepsAssignments)
+	t.Run("drifted rows", TestTaxonomySafety_DeleteCategoryIgnoresDriftedRows)
+	t.Run("rename category", TestTaxonomySafety_RenameCategoryWithForeignKeys)
+	t.Run("assign", TestTaxonomySafety_AssignmentUsesTagCategory)
+	t.Run("delete tag", TestTaxonomySafety_DeleteTagChecksCategory)
 }
 
 func countWhere(t *testing.T, db *sql.DB, q string, args ...any) int {

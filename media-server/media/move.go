@@ -239,7 +239,25 @@ func MovePath(ctx context.Context, db *sql.DB, from, to string, opts MoveOptions
 		return nil, &MoveConflictError{Conflicts: conflicts}
 	}
 
+	compact, err := isCompact(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	var compactTags int64
+	if compact {
+		// Tags belong to the file's number there and move with its row.
+		where, args := matchClause("media_path", from, opts.Prefix)
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM media_tag_by_category WHERE `+where, args...).Scan(&compactTags); err != nil {
+			return nil, fmt.Errorf("counting the tags to move: %w", err)
+		}
+	}
+
 	for _, pc := range movablePathColumns {
+		if compact && pc.Table == "media_tag_by_category" {
+			result.Rows[pc.Table+"."+pc.Column] = compactTags
+			result.Total += compactTags
+			continue
+		}
 		exists, err := tableExistsTx(ctx, tx, pc.Table)
 		if err != nil {
 			return nil, err
@@ -369,7 +387,7 @@ func moveConflicts(ctx context.Context, tx *sql.Tx, pairs []MovedPath) ([]string
 func tableExistsTx(ctx context.Context, tx *sql.Tx, name string) (bool, error) {
 	var one int
 	err := tx.QueryRowContext(ctx,
-		`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`, name,
+		`SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = ?`, name,
 	).Scan(&one)
 	if err == sql.ErrNoRows {
 		return false, nil

@@ -547,7 +547,7 @@ func writeThumbManifest(path string, ix *thumbCacheIndex, libs []thumbLibrary) e
 func thumbTableExists(ctx context.Context, db *sql.DB, name string) (bool, error) {
 	var one int
 	err := db.QueryRowContext(ctx,
-		`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`, name).Scan(&one)
+		`SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = ?`, name).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -683,30 +683,31 @@ func markLiveThumbnails(ctx context.Context, db *sql.DB, ix *thumbCacheIndex, in
 		// timestamp on an orphaned tag row names a thumbnail of a deleted
 		// item, which is exactly what this task exists to remove. The join
 		// is a primary-key probe per timestamped tag row.
-		// Chunked on rowid for the same reason as the media scan; the
-		// tag table can be an order of magnitude larger than media.
-		var afterRow int64 = -1
+		// Chunked for the same reason as the media scan; the tag table can be
+		// an order of magnitude larger than media. Not on rowid, which a
+		// compact library's view doesn't have.
+		var afterPath string
+		var afterTS float64
 		for {
 			tsRows, err := db.QueryContext(ctx, `
-				SELECT mtbc.rowid, mtbc.media_path, mtbc.time_stamp
+				SELECT DISTINCT mtbc.media_path, mtbc.time_stamp
 				FROM media_tag_by_category mtbc
 				JOIN media m ON m."path" = mtbc.media_path
-				WHERE mtbc.rowid > ? AND mtbc.time_stamp > 0
-				ORDER BY mtbc.rowid LIMIT ?`, afterRow, thumbScanChunk)
+				WHERE mtbc.media_path >= ? AND (mtbc.media_path, mtbc.time_stamp) > (?, ?) AND mtbc.time_stamp > 0
+				ORDER BY mtbc.media_path, mtbc.time_stamp LIMIT ?`, afterPath, afterPath, afterTS, thumbScanChunk)
 			if err != nil {
 				return st, fmt.Errorf("loading tagged timestamps: %w", err)
 			}
 			n := 0
 			for tsRows.Next() {
-				var rowid int64
 				var p string
 				var ts float64
-				if err := tsRows.Scan(&rowid, &p, &ts); err != nil {
+				if err := tsRows.Scan(&p, &ts); err != nil {
 					tsRows.Close()
 					return st, err
 				}
 				n++
-				afterRow = rowid
+				afterPath, afterTS = p, ts
 				st.Timestamps++
 				ix.keepInput(p + thumbTimeStampKey(ts))
 			}

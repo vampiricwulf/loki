@@ -562,7 +562,7 @@ func rootPathsOutsideMedia(ctx context.Context, db *sql.DB, dir string, stored *
 func tableExists(ctx context.Context, db *sql.DB, name string) (bool, error) {
 	var one int
 	err := db.QueryRowContext(ctx,
-		`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?`, name).Scan(&one)
+		`SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name = ?`, name).Scan(&one)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
