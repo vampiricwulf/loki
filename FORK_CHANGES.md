@@ -19,6 +19,7 @@ The version in `package.json` is the same as upstream's (2.40.0), and the fork d
 | 9 | [Tests leave your own logs alone](#9-tests-leave-your-own-logs-alone) | server tests | `c7c5a61` | small |
 | 10 | [Similar images as one item](#10-similar-images-as-one-item) | server, viewer | `d730758` `17a5add` `f7bfbdf` `1e22568` (needs 7, and 11 before the last one) | large |
 | 11 | [Changeable keyboard shortcuts](#11-changeable-keyboard-shortcuts) | viewer | `b2e331b` (needs `17a5add` and `f7bfbdf` from 10) | medium |
+| 12 | [Videos the browser can't decode](#12-videos-the-browser-cant-decode) | viewer | `7a12c3b` `982daa3` | medium |
 
 Each commit makes one change. The history is a straight line on top of upstream `master`:
 
@@ -61,6 +62,8 @@ gitGraph
   commit id: "f7bfbdf one per set"
   commit id: "b2e331b shortcuts"
   commit id: "1e22568 side bar"
+  commit id: "7a12c3b playable copy"
+  commit id: "982daa3 error screen"
 ```
 
 ### Taking everything
@@ -68,7 +71,7 @@ gitGraph
 ```bash
 git remote add wulf https://github.com/vampiricwulf/loki.git
 git fetch wulf
-git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568
+git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3
 ```
 
 The result is the same as this fork's `master`, apart from this guide and the README.
@@ -81,7 +84,7 @@ Use that feature's commits from the table, in the order shown. For example, to t
 git cherry-pick -x 94004f6 fc7db26 13834ed a4e7f08
 ```
 
-Within a group the commits build on each other, so take the whole group or a prefix of it. In feature 5, `4d27acc` is the base and the other four add to it. In feature 6, `94004f6` is the base, and `17b9e30` can be left out: it adds two jobs from features 8 and 10 to the example. Feature 7 needs the first two commits of feature 5, because its queries return the modified time. `1865476` is a separate fix that can be taken alone. The commits of feature 7 after `9b15f4a` are fixes to it. Each applies on its own after `9b15f4a`, except that `342518c` needs `1199373`, and `6cbdd43` needs the ones before it. Feature 8 needs feature 7, whose recorded queries its tests check; `a428d52` needs `90a2009`. In feature 10, the server's job (`d730758`) and the helper (`17a5add`) each apply alone; the rest needs feature 7. Features 10 and 11 meet in the key handling, so to take both in full use `d730758 17a5add f7bfbdf b2e331b 1e22568`, in that order, after feature 7. Feature 4 needs feature 3: without it, `.m4v` and `.avif` files would be skipped for good instead of tagged.
+Within a group the commits build on each other, so take the whole group or a prefix of it. In feature 5, `4d27acc` is the base and the other four add to it. In feature 6, `94004f6` is the base, and `17b9e30` can be left out: it adds two jobs from features 8 and 10 to the example. Feature 7 needs the first two commits of feature 5, because its queries return the modified time. `1865476` is a separate fix that can be taken alone. The commits of feature 7 after `9b15f4a` are fixes to it. Each applies on its own after `9b15f4a`, except that `342518c` needs `1199373`, and `6cbdd43` needs the ones before it. Feature 8 needs feature 7, whose recorded queries its tests check; `a428d52` needs `90a2009`. In feature 10, the server's job (`d730758`) and the helper (`17a5add`) each apply alone; the rest needs feature 7. Features 10 and 11 meet in the key handling, so to take both in full use `d730758 17a5add f7bfbdf b2e331b 1e22568`, in that order, after feature 7. The two commits of feature 12 need nothing else, and `7a12c3b` can be taken without `982daa3`. Feature 4 needs feature 3: without it, `.m4v` and `.avif` files would be skipped for good instead of tagged.
 
 The ONNX workers (`cmd/onnxtag`, `cmd/embed`) are built separately from the server. Features 1 and 4 change them, so they need rebuilding with `media-server/scripts/fetch-bundled-deps.{ps1,sh}` as well as the server.
 
@@ -327,6 +330,24 @@ The viewer reads the sets from the database itself, so grouping works without th
 ## 11. Changeable keyboard shortcuts
 
 Commit `b2e331b`. The shortcuts in the settings were a fixed list. Clicking one now waits for the new key. A key that is in use is refused with the name of what it does. The two that work while held, Toggle Tag Preview and Toggle Tag All, stay as they are.
+
+## 12. Videos the browser can't decode
+
+Commits `7a12c3b` (the converted copy, in the new `src/main/playable-video.ts`) and `982daa3` (the error screen). Desktop viewer only.
+
+Chromium has no Motion JPEG decoder, so an MKV holding one showed "Media unavailable" although the file was fine. When the main player's `<video>` fails, or loads with sound but no picture, the viewer now makes an H.264 copy with the bundled ffmpeg and plays that. It says "Converting this video to play it…" meanwhile.
+
+- The viewer asks only after playback has failed, so videos that play are not touched and no codec list is needed. The original is only read.
+- Copies are kept in `playable-video` under the app's data folder, up to 4 GB, and the ones played longest ago go first. An edited file converts again.
+- Moving to another file, or quitting, stops the conversion.
+- The copy is 4:4:4, because 4:2:0 can't hold an odd width or height, and uses the normal video range, because full-range H.264 showed too bright.
+- The thumbnail lists don't convert anything.
+
+The error screen used to say "Media unavailable" for any file that failed to load, and offered **Remove from Library**, which erases the item's tags. It now checks whether the file exists. If it does, the screen says so and leaves that button out. The web UI can't check, and is unchanged.
+
+![The error screen for a damaged file that is still on disk](docs/fork/unshowable-file.png)
+
+Checked in the packaged app with generated clips: Motion JPEG in 4:4:4 (799×451) and 4:2:0, one with sound, a damaged file, a sound-only MP4, and H.264 files that should be left alone.
 
 ---
 
