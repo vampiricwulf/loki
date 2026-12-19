@@ -20,6 +20,7 @@ The version in `package.json` is the same as upstream's (2.40.0), and the fork d
 | 10 | [Similar images as one item](#10-similar-images-as-one-item) | server, viewer | `d730758` `17a5add` `f7bfbdf` `1e22568` `9f631d1` `225c8e1` (needs 7, and 11 before `1e22568`) | large |
 | 11 | [Changeable keyboard shortcuts](#11-changeable-keyboard-shortcuts) | viewer | `b2e331b` (needs `17a5add` and `f7bfbdf` from 10) | medium |
 | 12 | [Videos the browser can't decode](#12-videos-the-browser-cant-decode) | viewer | `7a12c3b` `982daa3` | medium |
+| 13 | [Jobs keep their results when the database is busy](#13-jobs-keep-their-results-when-the-database-is-busy) | server, viewer | `6ebb2a5` `114e4f4` `4dde266` `89ab50a` `f0a0d61` `e12da72` (`114e4f4` needs `4d27acc` from 5) | medium |
 
 Each commit makes one change. The history is a straight line on top of upstream `master`:
 
@@ -66,6 +67,12 @@ gitGraph
   commit id: "982daa3 error screen"
   commit id: "9f631d1 least censored"
   commit id: "225c8e1 GIFs in the bar"
+  commit id: "6ebb2a5 retry locked"
+  commit id: "114e4f4 short ingest writes"
+  commit id: "4dde266 wait to write"
+  commit id: "89ab50a tags in one write"
+  commit id: "f0a0d61 server SQLite"
+  commit id: "e12da72 viewer SQLite"
 ```
 
 ### Taking everything
@@ -73,7 +80,7 @@ gitGraph
 ```bash
 git remote add wulf https://github.com/vampiricwulf/loki.git
 git fetch wulf
-git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1
+git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72
 ```
 
 The result is the same as this fork's `master`, apart from this guide and the README.
@@ -86,7 +93,7 @@ Use that feature's commits from the table, in the order shown. For example, to t
 git cherry-pick -x 94004f6 fc7db26 13834ed a4e7f08
 ```
 
-Within a group the commits build on each other, so take the whole group or a prefix of it. In feature 5, `4d27acc` is the base and the other four add to it. In feature 6, `94004f6` is the base, and `17b9e30` can be left out: it adds two jobs from features 8 and 10 to the example. Feature 7 needs the first two commits of feature 5, because its queries return the modified time. `1865476` is a separate fix that can be taken alone. The commits of feature 7 after `9b15f4a` are fixes to it. Each applies on its own after `9b15f4a`, except that `342518c` needs `1199373`, and `6cbdd43` needs the ones before it. Feature 8 needs feature 7, whose recorded queries its tests check; `a428d52` needs `90a2009`. In feature 10, the server's job (`d730758`) and the helper (`17a5add`) each apply alone; the rest needs feature 7. Features 10 and 11 meet in the key handling, so to take both in full use `d730758 17a5add f7bfbdf b2e331b 1e22568 9f631d1 225c8e1`, in that order, after feature 7. The two commits of feature 12 need nothing else, and `7a12c3b` can be taken without `982daa3`. Feature 4 needs feature 3: without it, `.m4v` and `.avif` files would be skipped for good instead of tagged.
+Within a group the commits build on each other, so take the whole group or a prefix of it. In feature 5, `4d27acc` is the base and the other four add to it. In feature 6, `94004f6` is the base, and `17b9e30` can be left out: it adds two jobs from features 8 and 10 to the example. Feature 7 needs the first two commits of feature 5, because its queries return the modified time. `1865476` is a separate fix that can be taken alone. The commits of feature 7 after `9b15f4a` are fixes to it. Each applies on its own after `9b15f4a`, except that `342518c` needs `1199373`, and `6cbdd43` needs the ones before it. Feature 8 needs feature 7, whose recorded queries its tests check; `a428d52` needs `90a2009`. In feature 10, the server's job (`d730758`) and the helper (`17a5add`) each apply alone; the rest needs feature 7. Features 10 and 11 meet in the key handling, so to take both in full use `d730758 17a5add f7bfbdf b2e331b 1e22568 9f631d1 225c8e1`, in that order, after feature 7. The two commits of feature 12 need nothing else, and `7a12c3b` can be taken without `982daa3`. In feature 13, `6ebb2a5`, `4dde266`, `89ab50a` and `e12da72` each apply alone; `114e4f4` needs `4d27acc` and `6ebb2a5`, and `f0a0d61` needs `4dde266`. Feature 4 needs feature 3: without it, `.m4v` and `.avif` files would be skipped for good instead of tagged.
 
 The ONNX workers (`cmd/onnxtag`, `cmd/embed`) are built separately from the server. Features 1 and 4 change them, so they need rebuilding with `media-server/scripts/fetch-bundled-deps.{ps1,sh}` as well as the server.
 
@@ -357,6 +364,22 @@ The error screen used to say "Media unavailable" for any file that failed to loa
 ![The error screen for a damaged file that is still on disk](docs/fork/unshowable-file.png)
 
 Checked in the packaged app with generated clips: Motion JPEG in 4:4:4 (799×451) and 4:2:0, one with sound, a damaged file, a sound-only MP4, and H.264 files that should be left alone.
+
+## 13. Jobs keep their results when the database is busy
+
+SQLite lets one connection write at a time. The server waited 5 seconds for its turn, then logged `write failed: database is locked` and dropped the file's result.
+
+- **`6ebb2a5`: results are kept.** A job's save is tried again for up to 2 minutes while the database is locked, or until the job is cancelled. Any other error is reported at once. An item op's `Commit` can therefore run more than once, so it must be safe to repeat.
+- **`114e4f4`: ingest no longer holds the lock.** It opened a transaction at the first new file and kept it open for up to 2 seconds while it scanned the disk. Files are now collected first and stored in one short write.
+- **`4dde266`: transactions wait for their turn.** With `_txlock=immediate`, a transaction takes the write lock when it begins. One that read first and wrote later failed at once, without waiting, if another writer committed in between.
+- **`89ab50a`: a file's tags are one write**, where each tag was its own. They are also all stored or none.
+- **`f0a0d61` and `e12da72`: newer SQLite.** The server goes from 3.50.1 to 3.53.4 and the viewer from 3.41.1 to 3.52.0. Versions before 3.51.3 have the [WAL-reset bug](https://www.sqlite.org/wal.html), which can corrupt a WAL database that two connections write to at the same instant. The viewer and the server share one. Each program has a test for the version.
+
+About the versions:
+
+- `modernc.org/sqlite` v1.58.0 is the newest that builds with Go 1.25, which `release.yml` uses. v1.60.1 and later ask for Go 1.26.
+- `sqlite3` 6.0.1 keeps the same API, background queries and `interrupt()`. Its repository is archived, so it won't get further updates. SQLite withdrew 3.52.0 and moved its features to 3.53.0, but its `wal.c` is identical to the fixed one in 3.51.3.
+- `sqlite3` 6.0.1 asks for Node 20.17 or later, and `release.yml` installs Node 18. Installing it with Node 18 was not tried.
 
 ---
 
