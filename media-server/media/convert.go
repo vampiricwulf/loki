@@ -41,6 +41,7 @@ const (
 
 var (
 	ErrAlreadyCompact = errors.New("this library is already compact")
+	ErrNotCompact     = errors.New("this library isn't compact")
 	ErrLibraryInUse   = errors.New("another program has the library open: close the viewer and anything else that uses it, then try again")
 	ErrNewerLibrary   = errors.New("this library was made by a newer version: update this program first")
 )
@@ -84,11 +85,19 @@ func ConvertLibrary(ctx context.Context, library string, progress func(step stri
 	if free, err := FreeSpace(library); err == nil && free < uint64(info.Size()) {
 		return fmt.Errorf("not enough free space: converting needs up to %d MB beside the library, and %d MB are free", info.Size()>>20, free>>20)
 	}
+	return replaceLibrary(ctx, library, BackupSuffix, finishedSuffix, false, progress)
+}
+
+// replaceLibrary writes the library anew in the other layout, under the name
+// with the suffix replacement, and then puts it in the library's place. The
+// library itself is kept under the suffix old. FinishSwitch knows what to do
+// when it is interrupted.
+func replaceLibrary(ctx context.Context, library, old, replacement string, restore bool, progress func(string, int, int)) error {
 	unfinished := library + unfinishedSuffix
 	if err := removeDatabase(unfinished); err != nil {
 		return err
 	}
-	compared, err := convertInto(ctx, library, unfinished, progress)
+	compared, err := convertInto(ctx, library, unfinished, restore, progress)
 	if err != nil {
 		if rmErr := removeDatabase(unfinished); rmErr != nil {
 			log.Printf("compact: %v", rmErr)
@@ -101,10 +110,10 @@ func ConvertLibrary(ctx context.Context, library string, progress func(step stri
 	if beforeSwap != nil {
 		beforeSwap()
 	}
-	if err := rename(unfinished, library+finishedSuffix); err != nil {
+	if err := rename(unfinished, library+replacement); err != nil {
 		return err
 	}
-	err = swap(library, library+BackupSuffix, library+finishedSuffix, func(old string) error {
+	err = swap(library, library+old, library+replacement, func(old string) error {
 		// Nobody can open the old library any more, so this is the last word.
 		if now, err := stateOf(old); err != nil {
 			return err
@@ -115,7 +124,7 @@ func ConvertLibrary(ctx context.Context, library string, progress func(step stri
 	})
 	// The new one is only worthless while the old one is in its place.
 	if err != nil && fileExists(library) {
-		_ = os.Remove(library + finishedSuffix)
+		_ = os.Remove(library + replacement)
 	}
 	return err
 }
@@ -286,10 +295,12 @@ type converter struct {
 	tables    []string
 	mediaCols []string
 	step      func(name string)
+	// restore: the old library is the compact one (restore.go).
+	restore bool
 }
 
 // convertInto also returns the state of the old library that was compared.
-func convertInto(ctx context.Context, from, to string, progress func(string, int, int)) (compared fileState, err error) {
+func convertInto(ctx context.Context, from, to string, restore bool, progress func(string, int, int)) (compared fileState, err error) {
 	db, err := sql.Open("sqlite", fileURI(to)+"?_pragma=busy_timeout=2000&_pragma=journal_mode=OFF&_pragma=synchronous=OFF&_pragma=cache_size=-262144")
 	if err != nil {
 		return compared, err
@@ -300,7 +311,7 @@ func convertInto(ctx context.Context, from, to string, progress func(string, int
 		return compared, err
 	}
 	defer conn.Close()
-	c := &converter{Conn: conn, ctx: ctx}
+	c := &converter{Conn: conn, ctx: ctx, restore: restore}
 
 	if err := c.run(`ATTACH ? AS src`, fileURI(from)); err != nil {
 		return compared, err
@@ -329,18 +340,25 @@ func convertInto(ctx context.Context, from, to string, progress func(string, int
 		number++
 		progress(name, number, steps)
 	}
-	for _, stage := range []func() error{c.convertFilesAndTags, c.copyTables, c.addTriggers, func() error {
+	damage := func() error {
 		if beforeCheck != nil {
 			return beforeCheck(ctx, c.Conn)
 		}
 		return nil
-	}, c.checkFiles, c.checkTags, c.checkTables, c.checkFile} {
+	}
+	stages := []func() error{c.convertFilesAndTags, c.copyTables, c.addTriggers, damage, c.checkFiles, c.checkTags, c.checkTables, c.checkFile}
+	version := CompactVersion
+	if restore {
+		stages = []func() error{c.restoreFilesAndTags, c.copyTables, damage, c.checkRestoredFiles, c.checkRestoredTags, c.checkTables, c.checkRestoredFile}
+		version = 0
+	}
+	for _, stage := range stages {
 		if err := stage(); err != nil {
 			return compared, err
 		}
 	}
 
-	if err := c.run(fmt.Sprintf(`PRAGMA main.user_version = %d`, CompactVersion)); err != nil {
+	if err := c.run(fmt.Sprintf(`PRAGMA main.user_version = %d`, version)); err != nil {
 		return compared, err
 	}
 	if err := c.run(`COMMIT`); err != nil {
@@ -403,42 +421,80 @@ func (c *converter) plan() error {
 	if err != nil {
 		return err
 	}
+	if c.restore {
+		// Those a compact library has anyway.
+		unknown = slices.DeleteFunc(unknown, func(u string) bool {
+			return slices.ContainsFunc(compactSchema, func(s string) bool {
+				return strings.HasPrefix(strings.ToLower(s), "create "+u+" ")
+			})
+		})
+	}
 	if len(unknown) > 0 {
 		return fmt.Errorf("this library has something this version can't convert: %s", strings.Join(unknown, ", "))
 	}
 	c.tables, err = c.list(`SELECT name FROM src.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\_%' ESCAPE '\'
-		AND name NOT IN ('media', 'media_tag_by_category', 'search_change') ORDER BY name`)
+		AND name NOT IN ('media', 'media_tag_by_category', 'search_change'` + c.compactOnly() + `) ORDER BY name`)
 	if err != nil {
 		return err
 	}
 
-	known, err := knownMediaColumns()
+	if c.restore {
+		for _, t := range []string{"tag_key", "file_tag"} {
+			if err := c.checkColumns(t); err != nil {
+				return err
+			}
+		}
+	}
+	known, err := knownColumns("media")
 	if err != nil {
 		return err
 	}
-	if c.mediaCols, err = c.list(`SELECT name FROM pragma_table_info('media', 'src') WHERE name <> 'path'`); err != nil {
+	if c.mediaCols, err = c.list(`SELECT name FROM pragma_table_info('media', 'src') WHERE name <> 'path' AND NOT (name = 'id' AND ` + c.restoring() + `)`); err != nil {
 		return err
 	}
 	for _, col := range c.mediaCols {
-		if !slices.Contains(known, col) {
+		if col == "id" || !slices.Contains(known, col) {
 			return fmt.Errorf("the media table has a column this version doesn't know: %s", col)
 		}
 	}
 	return nil
 }
 
-func knownMediaColumns() ([]string, error) {
+// checkColumns refuses a table with a column that would be lost.
+func (c *converter) checkColumns(table string) error {
+	known, err := knownColumns(table)
+	if err != nil {
+		return err
+	}
+	cols, err := c.list(`SELECT name FROM pragma_table_info(?, 'src')`, table)
+	if err != nil {
+		return err
+	}
+	for _, col := range cols {
+		if !slices.Contains(known, col) {
+			return fmt.Errorf("the table %s has a column this version doesn't know: %s", table, col)
+		}
+	}
+	return nil
+}
+
+// knownColumns are those of a table of a compact library.
+func knownColumns(table string) ([]string, error) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		return nil, err
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(compactSchema[0]); err != nil {
-		return nil, err
+	for _, s := range compactSchema {
+		if strings.HasPrefix(s, "CREATE TABLE") {
+			if _, err := db.Exec(s); err != nil {
+				return nil, err
+			}
+		}
 	}
 	var cols string
-	err = db.QueryRow(`SELECT group_concat(name) FROM pragma_table_info('media') WHERE name <> 'id'`).Scan(&cols)
+	err = db.QueryRow(`SELECT group_concat(name) FROM pragma_table_info(?)`, table).Scan(&cols)
 	return strings.Split(cols, ","), err
 }
 
@@ -547,12 +603,17 @@ func (c *converter) copyTables() error {
 			return fmt.Errorf("%s: %w", t, err)
 		}
 		if t == "media_embedding" {
-			if err := c.halfPrecision(); err != nil {
+			if err := c.recodeVectors(); err != nil {
 				return fmt.Errorf("%s: %w", t, err)
 			}
 		}
 	}
 	// Numbers already given out aren't given out again.
+	if numbered, err := c.list(`SELECT name FROM main.sqlite_master WHERE name = 'sqlite_sequence'`); err != nil {
+		return err
+	} else if len(numbered) == 0 {
+		return c.copyIndexes()
+	}
 	for _, s := range []string{
 		`DELETE FROM main.sqlite_sequence WHERE name <> 'media'`,
 		`INSERT INTO main.sqlite_sequence SELECT name, seq FROM src.sqlite_sequence WHERE name IN (SELECT name FROM main.sqlite_master) AND name <> 'media'`,
@@ -561,7 +622,12 @@ func (c *converter) copyTables() error {
 			return err
 		}
 	}
-	indexes, err := c.list(`SELECT sql FROM src.sqlite_master WHERE type = 'index' AND sql IS NOT NULL AND tbl_name NOT IN ('media_tag_by_category', 'search_change')`)
+	return c.copyIndexes()
+}
+
+func (c *converter) copyIndexes() error {
+	indexes, err := c.list(`SELECT sql FROM src.sqlite_master WHERE type = 'index' AND sql IS NOT NULL AND tbl_name NOT IN ('media_tag_by_category', 'search_change'` + c.compactOnly() + `)
+		AND name NOT IN (SELECT name FROM main.sqlite_master WHERE type = 'index')`)
 	if err != nil {
 		return err
 	}
@@ -573,7 +639,7 @@ func (c *converter) copyTables() error {
 	return nil
 }
 
-func (c *converter) halfPrecision() error {
+func (c *converter) recodeVectors() error {
 	// Emptied and filled again rather than updated, which would leave the old
 	// size behind as free space.
 	if err := c.run(`DELETE FROM main.media_embedding`); err != nil {
@@ -593,10 +659,18 @@ func (c *converter) halfPrecision() error {
 	}
 	defer insert.Close()
 	return c.each(`SELECT * FROM src.media_embedding ORDER BY rowid`, func(row []any) error {
-		row[vector] = halved(row[dim], row[vector])
+		row[vector] = c.vector(row[dim], row[vector])
 		_, err := insert.ExecContext(c.ctx, row...)
 		return err
 	})
+}
+
+// vector is a stored vector the way the new library stores it.
+func (c *converter) vector(dim, vector any) any {
+	if c.restore {
+		return doubled(dim, vector)
+	}
+	return halved(dim, vector)
 }
 
 // halved is a stored vector at half precision, or as it is when it doesn't have
@@ -876,7 +950,7 @@ func (c *converter) checkTable(t string) error {
 		}
 		for i, v := range old.row {
 			if i == vector {
-				v = halved(old.row[dim], v)
+				v = c.vector(old.row[dim], v)
 			}
 			if !sameValue(v, now.row[i]) {
 				return fmt.Errorf("%s: row %d: %s differs", t, n, cols[i])
@@ -887,19 +961,8 @@ func (c *converter) checkTable(t string) error {
 
 func (c *converter) checkFile() error {
 	c.step("Checking the file")
-	// The quick check leaves out whether the indexes match their tables.
-	checks := []string{`PRAGMA main.quick_check`}
-	for _, t := range append([]string{"media", "tag_key"}, c.tables...) {
-		checks = append(checks, `PRAGMA main.integrity_check(`+quoteName(t)+`)`)
-	}
-	for _, check := range checks {
-		problems, err := c.list(check)
-		if err != nil {
-			return err
-		}
-		if len(problems) != 1 || problems[0] != "ok" {
-			return fmt.Errorf("%s: %s", check, strings.Join(problems, "; "))
-		}
+	if err := c.checkIntegrity(append([]string{"media", "tag_key"}, c.tables...)); err != nil {
+		return err
 	}
 	// SQLite would look up every tag of every file on its own, which takes
 	// minutes. Two sums over all of them take seconds.
@@ -914,6 +977,28 @@ func (c *converter) checkFile() error {
 		return errors.New("the index by_tag doesn't match its table")
 	}
 
+	return c.checkReferences()
+}
+
+func (c *converter) checkIntegrity(tables []string) error {
+	// The quick check leaves out whether the indexes match their tables.
+	checks := []string{`PRAGMA main.quick_check`}
+	for _, t := range tables {
+		checks = append(checks, `PRAGMA main.integrity_check(`+quoteName(t)+`)`)
+	}
+	for _, check := range checks {
+		problems, err := c.list(check)
+		if err != nil {
+			return err
+		}
+		if len(problems) != 1 || problems[0] != "ok" {
+			return fmt.Errorf("%s: %s", check, strings.Join(problems, "; "))
+		}
+	}
+	return nil
+}
+
+func (c *converter) checkReferences() error {
 	// The old library can have references to tags or categories that are gone.
 	// Those are copied with the rest.
 	var now, old int

@@ -295,3 +295,44 @@ func TestCompactWithRunners(t *testing.T) {
 		t.Errorf("the waiting job: %+v", j)
 	}
 }
+
+// Back to the original tables, with what was added while it was compact.
+func TestRestoreLibrary(t *testing.T) {
+	d, file := openedLibrary(t)
+	if code, _, _ := askCompact(t, d, "restore"); code != 409 {
+		t.Errorf("restoring a library that isn't compact: %d", code)
+	}
+	askCompact(t, d, "convert")
+	if s := waitForCompact(t, d); !s.Compact || s.OriginalBytes == 0 {
+		t.Fatalf("%+v", s)
+	}
+	mustExec(t, d.DB, `INSERT INTO media_tag_by_category (media_path, tag_label, category_label, time_stamp) VALUES ('/later.jpg', 'later', 'General', 0)`)
+	// The library from before is the only other copy: it isn't overwritten.
+	if code, _, body := askCompact(t, d, "restore"); code != 409 || !strings.Contains(body, "delete it first") {
+		t.Errorf("with the old library still there: %d %s", code, body)
+	}
+	askCompact(t, d, "delete-old")
+	if code, _, body := askCompact(t, d, "restore"); code != 200 {
+		t.Fatal(code, body)
+	}
+	s := waitForCompact(t, d)
+	if s.Compact || s.Error != "" || s.CanGoBack || s.OldBytes == 0 || s.OriginalBytes != 0 || s.StepNumber != s.StepCount {
+		t.Errorf("%+v", s)
+	}
+	if n := countRows(t, d.DB, `SELECT COUNT(*) FROM media_tag_by_category`); n != 2 {
+		t.Errorf("%d tags", n)
+	}
+	if n := countRows(t, d.DB, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'media_tag_by_category'`); n != 1 {
+		t.Error("the tags aren't in a table")
+	}
+	// Opening it has no index left to build for them.
+	const indexes = `SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND tbl_name = 'media_tag_by_category'`
+	n := countRows(t, d.DB, indexes)
+	if err := ensureIndexes(d.DB); err != nil || countRows(t, d.DB, indexes) != n || n != 4 {
+		t.Errorf("%d indexes, then %d, %v", n, countRows(t, d.DB, indexes), err)
+	}
+	askCompact(t, d, "delete-old")
+	if left, _ := filepath.Glob(file + ".*"); len(left) != 0 {
+		t.Errorf("left: %v", left)
+	}
+}

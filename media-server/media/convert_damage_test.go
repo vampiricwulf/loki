@@ -28,3 +28,5 @@ func SetBeforeSync(t *testing.T, fn func()) {
 	beforeSync = fn
 	t.Cleanup(func() { beforeSync = nil })
 }
+
+func StartupTagIndexes() []string { return startupTagIndexes }

@@ -22,7 +22,7 @@ import (
 //
 //   GET  /compact     the page
 //   GET  /api/compact what can be done, and how far a conversion is
-//   POST /api/compact {"action": "convert" | "cancel" | "go-back" | "delete-old"}
+//   POST /api/compact {"action": "convert" | "restore" | "cancel" | "go-back" | "delete-old"}
 //
 // This isn't a job: the library has to be closed while it is converted, and the
 // job queue lives in it. Until it is open again every other request gets a 503.
@@ -59,12 +59,15 @@ type compactStatus struct {
 	LibraryBytes int64  `json:"libraryBytes"`
 	OldBytes     int64  `json:"oldBytes"`
 	FreeBytes    uint64 `json:"freeBytes"`
-	CanGoBack    bool   `json:"canGoBack"`
-	JobsRunning  bool   `json:"jobsRunning"`
-	Running      bool   `json:"running"`
-	Step         string `json:"step,omitempty"`
-	StepNumber   int    `json:"stepNumber,omitempty"`
-	StepCount    int    `json:"stepCount,omitempty"`
+	// OriginalBytes is about what a compact library would take with the
+	// original tables.
+	OriginalBytes int64  `json:"originalBytes,omitempty"`
+	CanGoBack     bool   `json:"canGoBack"`
+	JobsRunning   bool   `json:"jobsRunning"`
+	Running       bool   `json:"running"`
+	Step          string `json:"step,omitempty"`
+	StepNumber    int    `json:"stepNumber,omitempty"`
+	StepCount     int    `json:"stepCount,omitempty"`
 	// Closed: it couldn't be opened again, see Error.
 	Closed bool   `json:"closed,omitempty"`
 	Error  string `json:"error,omitempty"`
@@ -121,7 +124,34 @@ func readCompactStatus(deps *Dependencies) (compactStatus, error) {
 	s.CanGoBack = s.Compact && s.OldBytes > 0
 	s.FreeBytes, _ = media.FreeSpace(file)
 	s.JobsRunning = jobsRunning(deps)
+	if s.Compact {
+		if s.OriginalBytes, err = originalSize(deps.DB); err != nil {
+			return s, err
+		}
+	}
 	return s, nil
+}
+
+// originalSize is media.OriginalSize, which reads through every file and
+// fingerprint, once for as long as a library is open. The page asks every ten
+// seconds.
+func originalSize(db *sql.DB) (int64, error) {
+	estimate.mu.Lock()
+	defer estimate.mu.Unlock()
+	if estimate.db == db {
+		return estimate.bytes, nil
+	}
+	n, err := media.OriginalSize(db)
+	if err == nil {
+		estimate.db, estimate.bytes = db, n
+	}
+	return n, err
+}
+
+var estimate struct {
+	mu    sync.Mutex
+	db    *sql.DB
+	bytes int64
 }
 
 func compactHandler(deps *Dependencies) http.HandlerFunc {
@@ -166,16 +196,18 @@ func compactAction(deps *Dependencies, action string) (code int, err error) {
 
 	var work func(ctx context.Context, file string) error
 	var done string
+	progress := func(step string, number, of int) {
+		compacting.mu.Lock()
+		compacting.step, compacting.number, compacting.of = step, number, of
+		compacting.mu.Unlock()
+	}
 	switch action {
 	case "convert":
 		done = "The library is compact now."
-		work = func(ctx context.Context, file string) error {
-			return media.ConvertLibrary(ctx, file, func(step string, number, of int) {
-				compacting.mu.Lock()
-				compacting.step, compacting.number, compacting.of = step, number, of
-				compacting.mu.Unlock()
-			})
-		}
+		work = func(ctx context.Context, file string) error { return media.ConvertLibrary(ctx, file, progress) }
+	case "restore":
+		done = "The library has the original layout again, with everything in it."
+		work = func(ctx context.Context, file string) error { return media.RestoreLibrary(ctx, file, progress) }
 	case "go-back":
 		done = "The library is back as it was before it was converted."
 		work = func(_ context.Context, file string) error { return media.GoBack(file) }
@@ -227,9 +259,9 @@ func compactAction(deps *Dependencies, action string) (code int, err error) {
 		finish(nil, "")
 		return http.StatusConflict, media.ErrAlreadyCompact
 	}
-	if action == "go-back" && !compact {
+	if (action == "go-back" || action == "restore") && !compact {
 		finish(nil, "")
-		return http.StatusConflict, errors.New("this library isn't compact")
+		return http.StatusConflict, media.ErrNotCompact
 	}
 	if action == "delete-old" {
 		if err := os.Remove(media.OldLibrary(file, compact)); err != nil {
@@ -242,6 +274,10 @@ func compactAction(deps *Dependencies, action string) (code int, err error) {
 	if _, err := os.Stat(media.OldLibrary(file, false)); action == "convert" && err == nil {
 		finish(nil, "")
 		return http.StatusConflict, errors.New("the compact library you went back from is still there: delete it first, or move it somewhere else")
+	}
+	if _, err := os.Stat(media.OldLibrary(file, true)); action == "restore" && err == nil {
+		finish(nil, "")
+		return http.StatusConflict, errors.New("the old library is still there: go back to it, or delete it first")
 	}
 	// The runners are asked last: from here on no job starts.
 	if jobsRunning(deps) || currentRunners != nil && !currentRunners.TryStop() {

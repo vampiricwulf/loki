@@ -73,13 +73,16 @@
       <p>
         A compact library holds the same files, tags, people and settings in much
         less space, and tag searches are quicker. Both programs have to be up to
-        date first: an older viewer or server can't use a compact library.
+        date first: an older viewer or server can't use a compact library. You can give it
+        the original layout again at any time, with everything in it.
       </p>
       <dl id="library-facts">
         <dt>This library</dt>
         <dd id="library">…</dd>
         <dt id="old-label" hidden></dt>
         <dd id="old" hidden></dd>
+        <dt id="original-label" hidden>With the original layout, up to</dt>
+        <dd id="original" hidden></dd>
         <dt>Free on the disk</dt>
         <dd id="free">…</dd>
       </dl>
@@ -92,6 +95,14 @@
           <li>The old library is kept until you delete it, and you can go back to it.</li>
         </ul>
       </section>
+      <section id="before-restore" hidden>
+        <p>
+          The original layout is for programs that don't know the compact one,
+          such as an older version. Converting to it keeps everything, works the
+          same way as making it compact, and keeps the compact library until you
+          delete it.
+        </p>
+      </section>
       <section id="running" hidden>
         <progress id="progress" max="1"></progress>
         <p id="step"></p>
@@ -101,8 +112,9 @@
       <p id="wait" hidden></p>
       <div class="compact-actions">
         <button id="convert" hidden>Make it compact</button>
+        <button id="restore" hidden>Convert to the original layout</button>
         <button id="cancel" hidden>Cancel</button>
-        <button id="go-back" hidden>Go back to the old library</button>
+        <button id="go-back" hidden>Go back to the old library, without later changes</button>
         <button id="delete-old" hidden></button>
       </div>
     </main>
@@ -125,6 +137,8 @@
           const left = !s.compact && s.oldBytes > 0;
           show('before', idle && !s.compact);
           show('convert', idle && !s.compact);
+          show('before-restore', idle && s.compact);
+          show('restore', idle && s.compact);
           show('library-facts', !s.closed);
           show('go-back', idle && s.canGoBack);
           show('delete-old', idle && s.oldBytes > 0);
@@ -140,6 +154,9 @@
             $('library').textContent =
               size(s.libraryBytes) + (s.compact ? ', compact' : '');
             $('free').textContent = size(s.freeBytes);
+            show('original', s.compact);
+            show('original-label', s.compact);
+            $('original').textContent = size(s.originalBytes || 0);
             const old = s.compact ? 'The old library' : 'The compact library you left';
             show('old', s.oldBytes > 0);
             show('old-label', s.oldBytes > 0);
@@ -152,9 +169,11 @@
               ? 'A job is running.'
               : left
                 ? 'Delete the compact library you left first.'
-                : '';
-            $('convert').disabled = !!wait;
-            say('wait', s.compact ? '' : wait);
+                : s.canGoBack
+                  ? 'To convert to the original layout, delete the old library first.'
+                  : '';
+            $('convert').disabled = $('restore').disabled = !!wait;
+            say('wait', wait);
           }
           clearTimeout(timer);
           timer = setTimeout(refresh, s.running ? 1000 : 10000);
@@ -189,10 +208,10 @@
 
         const questions = {
           'go-back':
-            'Go back to the old library? Everything changed since it was made compact is missing from it.',
+            'Go back to the old library? Everything changed since the conversion is missing from it.',
           'delete-old': 'Delete it for good? This can\'t be undone.',
         };
-        ['convert', 'cancel', 'go-back', 'delete-old'].forEach((action) => {
+        ['convert', 'restore', 'cancel', 'go-back', 'delete-old'].forEach((action) => {
           $(action).onclick = () => {
             if (!questions[action] || confirm(questions[action])) refresh(action);
           };
