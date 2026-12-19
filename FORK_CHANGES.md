@@ -17,7 +17,7 @@ The version in `package.json` is the same as upstream's (2.40.0), and the fork d
 | 7 | [A typed search line](#7-a-typed-search-line) | viewer, server | `76c5648` `1865476` `471496a` `edd6ce5` `9b15f4a` `1199373` `342518c` `76384f6` `a7b951d` `2af43d5` `a9a3c4b` `023efde` `6cbdd43` (needs `4d27acc` and `2fa534b` from 5) | large |
 | 8 | [Faster library searches](#8-faster-library-searches) | server, viewer | `90a2009` `a428d52` (needs 7) | medium |
 | 9 | [Tests leave your own logs alone](#9-tests-leave-your-own-logs-alone) | server tests | `c7c5a61` | small |
-| 10 | [Similar images as one item](#10-similar-images-as-one-item) | server, viewer | `d730758` `17a5add` `f7bfbdf` `1e22568` `9f631d1` `225c8e1` (needs 7, and 11 before `1e22568`) | large |
+| 10 | [Similar images as one item](#10-similar-images-as-one-item) | server, viewer | `d730758` `17a5add` `f7bfbdf` `1e22568` `9f631d1` `225c8e1` `840f663` (needs 7, and 11 before `1e22568`) | large |
 | 11 | [Changeable keyboard shortcuts](#11-changeable-keyboard-shortcuts) | viewer | `b2e331b` (needs `17a5add` and `f7bfbdf` from 10) | medium |
 | 12 | [Videos the browser can't decode](#12-videos-the-browser-cant-decode) | viewer | `7a12c3b` `982daa3` | medium |
 | 13 | [Jobs keep their results when the database is busy](#13-jobs-keep-their-results-when-the-database-is-busy) | server, viewer | `6ebb2a5` `114e4f4` `4dde266` `89ab50a` `f0a0d61` `e12da72` (`114e4f4` needs `4d27acc` from 5) | medium |
@@ -27,6 +27,7 @@ The version in `package.json` is the same as upstream's (2.40.0), and the fork d
 | 17 | [A compact library](#17-a-compact-library) | server, viewer | `ea22c90` `ec11cd0` `db4c5b2` `f984d59` `36161f3` `6a09ef1` `43c4915` `7e91df0` `5177d3c` `ef601e2` `30698f5` `84d26e4` (needs 5, 7, 8, 10, 11, 13, 14, 15, 16) | large |
 | 18 | [Shorter job records](#18-shorter-job-records) | server | `301f4ff` (needs `90a2009` from 8) | small |
 | 19 | [Thumbnail cleanup with the viewer open](#19-thumbnail-cleanup-with-the-viewer-open) | server | `431bc58` | small |
+| 20 | [Hard links for identical files](#20-hard-links-for-identical-files) | server | `b40854a` `1c537e0` `39acbca` (the last needs `17b9e30` from 6) | medium |
 
 Each commit makes one change. The history is a straight line on top of upstream `master`:
 
@@ -98,6 +99,10 @@ gitGraph
   commit id: "30698f5 back to original"
   commit id: "84d26e4 keeps both copies"
   commit id: "431bc58 skip browser files"
+  commit id: "b40854a linked uploads"
+  commit id: "1c537e0 hard link job"
+  commit id: "39acbca in the example"
+  commit id: "840f663 hide exact copies"
 ```
 
 ### Taking everything
@@ -105,7 +110,7 @@ gitGraph
 ```bash
 git remote add wulf https://github.com/vampiricwulf/loki.git
 git fetch wulf
-git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58
+git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663
 ```
 
 The result is the same as this fork's `master`, apart from this guide and the README.
@@ -236,6 +241,8 @@ flowchart LR
   I -->|new files only| P[Process Media<br/>hash, dimensions, mtime,<br/>autotag, faces, embed]
   P -->|run next → run after| G[Group Similar Files]
   G -->|run next → run after| S[Speed Up Searches]
+  S -->|run next → run after| L[Hard Link Duplicates]
+  I -->|new files only| L
 ```
 
 ![The examples group in the workflow picker](docs/fork/editor-examples.png)
@@ -244,7 +251,7 @@ flowchart LR
 
 The example's Process step includes the `mtime` op from feature 5. Without feature 5, Process logs `Unknown operation "mtime"` and runs the other ops. To avoid the message, remove `mtime` from `tasks/examples/library-refresh.json`.
 
-**`17b9e30`** adds the last two steps, the jobs from features 10 and 8, so that a library is ready to browse when the workflow ends. Both also run when the folder held nothing new.
+**`17b9e30`** adds the last two steps, the jobs from features 10 and 8, so that a library is ready to browse when the workflow ends. Both also run when the folder held nothing new. `39acbca` from feature 20 adds Hard Link Duplicates after them. The screenshot above is older than these three steps.
 
 **`a4e7f08`: run a saved workflow from the Home page.**
 - A Run a Workflow panel above Active Jobs lists saved workflows, with a box for each input the chosen workflow asks for at run time. Folder inputs get the library's path suggestions.
@@ -331,7 +338,7 @@ Commit `c7c5a61`. Running the Go tests added entries to the developer's real `qu
 
 ## 10. Similar images as one item
 
-Commits `d730758` (job and API), `17a5add` (helper), `f7bfbdf` (the library), `1e22568` (the side bar) and `9f631d1` (the least censored file first). The side bar's keys are part of feature 11's list, so take `b2e331b` before it.
+Commits `d730758` (job and API), `17a5add` (helper), `f7bfbdf` (the library), `1e22568` (the side bar), `9f631d1` (the least censored file first) and `840f663` (exact copies). The side bar's keys are part of feature 11's list, so take `b2e331b` before it.
 
 A library with several sizes, crops or edits of the same picture lists it once, with a number for how many files there are. Opening it shows the others in a faded bar at the side.
 
@@ -361,6 +368,11 @@ A library with several sizes, crops or edits of the same picture lists it once, 
 3. Parts covered over (`bar censor`, `mosaic censoring`, plain `censored` and the like).
 
 Within a step the order is as before: most pixels, then the bigger file. A file that hasn't been tagged counts as the first step. It goes after `f7bfbdf` and doesn't need the side bar. It can be left out.
+
+**`840f663`: exact copies can be left out.** **Hide Exact Matches** in the settings, on by default:
+- The bar leaves out copies of the open picture, and shows only one of any other identical files. The number on a library item counts the same way. The list itself doesn't change.
+- Files are copies when their stored hash and size are the same. The hash covers the first 3 MB, which is enough to leave a file out of a view. A file that hasn't been hashed is like no other.
+- The server answers with the copies too: `copies` in `GET /api/similar-sets`, `copyOf` in `GET /api/similar-sets/near`. With an older server nothing is left out.
 
 | Moving with Up and Down | Settings |
 |---|---|
@@ -514,6 +526,24 @@ Commit `431bc58`, on its own.
 The cleanup opens every SQLite file in the folder of the library, in case it is another library that uses the same thumbnails, and stops at one it can't open. The viewer's folder also has databases of its browser engine, such as `DIPS`, which Chromium can keep locked while the viewer is open. The job then failed with "database is locked", and a workflow such as Library Refresh cancelled everything after it.
 
 Files with the names Chromium uses are now passed over when they can't be opened. Any other file that can't be opened still stops the run before anything is deleted.
+
+## 20. Hard links for identical files
+
+Commits `b40854a` (uploads), `1c537e0` (the job) and `39acbca` (a step in the Library Refresh example, which needs `17b9e30` from feature 6).
+
+**`1c537e0`: the Hard Link Duplicates job** stores identical files once. Deduplicate Exact Copies deletes the extra files and merges their library items. This job keeps every file and every item, and turns the files into hard links, which are several names for one file on the disk.
+- It checks the files, search or folder it is given against the whole library, or all of the library when it is given nothing. Connected to a step that had no files, such as an ingest that found nothing new, it does nothing.
+- Files are compared by size, then by their first and last 4 KB, then by a SHA-256 of all of it. The stored hash isn't used: it covers the first 3 MB, and is out of date for a file changed since.
+- The link is made under a temporary name and then takes the file's place, so there is a file at every path at every moment. A file that changed since it was read, is open in another program or is read-only is skipped.
+- Files on different drives aren't linked, nor are drives without hard links, such as exFAT. At the drive's limit of names for one file (1,024 on NTFS) it starts another one.
+- Linked files share one modified date. They get the oldest; the dates stored in the library don't change.
+- **Dry Run** reports the files and the space without changing anything.
+
+In a test with 1,600 generated PNG files, 1,100 of them identical, 502 files were left on the disk.
+
+**`b40854a`: replacing a linked file changes only that one.** The storage layer wrote uploads into the existing file, so every other name of it got the new contents as well. That also happened to files linked by other programs. It can be taken without the job.
+
+A program that edits a linked file in place still changes all its names.
 
 ---
 
