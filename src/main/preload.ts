@@ -80,6 +80,7 @@ export type Channels =
   | 'modify-transcript'
   | 'delete-file'
   | 'forget-media'
+  | 'media-file-exists'
   | 'merge-item-metadata'
   | 'move-media'
   | 'import-files'
