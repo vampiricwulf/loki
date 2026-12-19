@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+
+	"github.com/stevecastle/shrike/fileid"
 )
 
 // LocalBackend serves files from a single root directory on the local filesystem.
@@ -143,6 +145,9 @@ func (b *LocalBackend) Upload(_ context.Context, path string, r io.Reader, _ str
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return fmt.Errorf("storage: mkdir %q: %w", filepath.Dir(path), err)
 	}
+	if info, err := fileid.Of(path); err == nil && info.Links > 1 {
+		return replaceLinked(path, r)
+	}
 	f, err := os.Create(path)
 	if err != nil {
 		return fmt.Errorf("storage: create %q: %w", path, err)
@@ -150,6 +155,30 @@ func (b *LocalBackend) Upload(_ context.Context, path string, r io.Reader, _ str
 	defer f.Close()
 	if _, err := io.Copy(f, r); err != nil {
 		return fmt.Errorf("storage: write %q: %w", path, err)
+	}
+	return nil
+}
+
+// replaceLinked gives one name of a hard-linked file new contents. Writing to
+// the file in place would change every other library item that shares it.
+func replaceLinked(path string, r io.Reader) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".loki-upload-*")
+	if err != nil {
+		return fmt.Errorf("storage: create beside %q: %w", path, err)
+	}
+	defer os.Remove(f.Name())
+	_, err = io.Copy(f, r)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return fmt.Errorf("storage: write %q: %w", path, err)
+	}
+	if st, err := os.Stat(path); err == nil {
+		_ = os.Chmod(f.Name(), st.Mode().Perm())
+	}
+	if err := os.Rename(f.Name(), path); err != nil {
+		return fmt.Errorf("storage: replace %q: %w", path, err)
 	}
 	return nil
 }
