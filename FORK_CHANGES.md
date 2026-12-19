@@ -26,6 +26,7 @@ The version in `package.json` is the same as upstream's (2.40.0), and the fork d
 | 16 | [Searches from memory](#16-searches-from-memory) | server, viewer | `194aec8` `1b4cfd1` `d734ead` (needs 5, 7 and `4dde266` `f0a0d61` from 13) | medium |
 | 17 | [A compact library](#17-a-compact-library) | server, viewer | `ea22c90` `ec11cd0` `db4c5b2` `f984d59` `36161f3` `6a09ef1` `43c4915` `7e91df0` `5177d3c` `ef601e2` `30698f5` `84d26e4` (needs 5, 7, 8, 10, 11, 13, 14, 15, 16) | large |
 | 18 | [Shorter job records](#18-shorter-job-records) | server | `301f4ff` (needs `90a2009` from 8) | small |
+| 19 | [Thumbnail cleanup with the viewer open](#19-thumbnail-cleanup-with-the-viewer-open) | server | `431bc58` | small |
 
 Each commit makes one change. The history is a straight line on top of upstream `master`:
 
@@ -96,6 +97,7 @@ gitGraph
   commit id: "ef601e2 one tag index"
   commit id: "30698f5 back to original"
   commit id: "84d26e4 keeps both copies"
+  commit id: "431bc58 skip browser files"
 ```
 
 ### Taking everything
@@ -103,7 +105,7 @@ gitGraph
 ```bash
 git remote add wulf https://github.com/vampiricwulf/loki.git
 git fetch wulf
-git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4
+git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58
 ```
 
 The result is the same as this fork's `master`, apart from this guide and the README.
@@ -504,6 +506,14 @@ Commit `301f4ff`. It needs `90a2009` from feature 8.
 A job's whole log is kept in the library, and every log is read into memory at the start. A job that worked through a large library can have hundreds of thousands of lines. Once a job is over, the first and last 500 lines are kept, with a line between them that says how many were left out. Older jobs are shortened at the next start.
 
 The list of files a job made isn't touched. A log is kept whole while a job in the list takes it as its input, as jobs after one without a file list do.
+
+## 19. Thumbnail cleanup with the viewer open
+
+Commit `431bc58`, on its own.
+
+The cleanup opens every SQLite file in the folder of the library, in case it is another library that uses the same thumbnails, and stops at one it can't open. The viewer's folder also has databases of its browser engine, such as `DIPS`, which Chromium can keep locked while the viewer is open. The job then failed with "database is locked", and a workflow such as Library Refresh cancelled everything after it.
+
+Files with the names Chromium uses are now passed over when they can't be opened. Any other file that can't be opened still stops the run before anything is deleted.
 
 ---
 
