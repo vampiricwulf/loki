@@ -63,7 +63,7 @@ type identifier struct {
 	db *sql.DB
 
 	mu     sync.Mutex
-	wholes map[int64]string // whole-file hashes read for contents that had none
+	wholes map[int64]wholeRead // whole-file hashes read for contents that had none
 	// older counts, by outcome, the entries from before content numbers
 	// that were numbered because a file like them was (contentFor).
 	older map[identifyOutcome]int64
@@ -71,7 +71,13 @@ type identifier struct {
 	// copies, for a caller that links copies (takeCopies).
 	keepCopies bool
 	copies     []*seenFile
+	// compared has the whole-file hashes of the files others were compared
+	// with before they became names of them, by wholeKey.
+	compared map[string]string
 }
+
+// wholeRead is a whole-file hash and the file it was read from.
+type wholeRead struct{ path, whole string }
 
 // takeCopies hands over the entries from before content numbers that were
 // found to be copies since the last call.
@@ -95,7 +101,7 @@ func newIdentifier(db *sql.DB) *identifier {
 	if !media.HasContentColumns(db) {
 		return nil
 	}
-	return &identifier{db: db, wholes: map[int64]string{}, older: map[identifyOutcome]int64{}}
+	return &identifier{db: db, wholes: map[int64]wholeRead{}, compared: map[string]string{}, older: map[identifyOutcome]int64{}}
 }
 
 // identifiable tells whether a path is a file this can look at.
@@ -302,7 +308,7 @@ func (id *identifier) wholeOf(ctx context.Context, content int64, not string) (w
 	id.mu.Lock()
 	defer id.mu.Unlock()
 	if w, ok := id.wholes[content]; ok {
-		return w, true, nil
+		return w.whole, true, nil
 	}
 	rows, err := id.db.Query(`SELECT path, seen_size, seen_mtime FROM media WHERE content_id = ? AND content_id IS NOT NULL AND path <> ?`, content, not)
 	if err != nil {
@@ -336,7 +342,7 @@ func (id *identifier) wholeOf(ctx context.Context, content int64, not string) (w
 			}
 			continue
 		}
-		id.wholes[content] = w
+		id.wholes[content] = wholeRead{f.path, w}
 		return w, true, nil
 	}
 	return "", false, nil
@@ -733,13 +739,35 @@ func (id *identifier) moveGoneEntry(ctx context.Context, f *seenFile) (bool, err
 // The file takes the older date of the two, as with the link job: a new
 // download of something old must not make the old one look new.
 func (id *identifier) linkToCopy(f *seenFile) (linked bool, freed int64, err error) {
+	return id.link(context.Background(), f, false)
+}
+
+// linkAgain is linkToCopy for an entry the library had already, whose file
+// Ingest found changed and holding what it held: another program wrote the
+// file again at one name of a linked file, which left a copy there.
+//
+// Such a file was taken for unchanged by how it starts, and so was any file
+// written at another name of it before: the names of a linked file get their
+// number without the file being read to the end, and while a content has no
+// whole-file hash there is nothing to hold the rest against. So a large file
+// is read through here together with the very file it would become a name
+// of, whatever the content says, and is linked only when the two are equal.
+func (id *identifier) linkAgain(ctx context.Context, f *seenFile) (linked bool, freed int64, err error) {
+	return id.link(ctx, f, true)
+}
+
+func (id *identifier) link(ctx context.Context, f *seenFile, readThrough bool) (linked bool, freed int64, err error) {
 	if f.fileID == "" {
 		return false, 0, nil
 	}
 	volume, _, _ := strings.Cut(f.fileID, ":")
 	e, err := id.entry(f.path)
-	if err != nil || e.content == 0 || (f.size > media.ContentHeadBytes && e.whole == "") {
+	if err != nil || e.content == 0 {
 		return false, 0, err
+	}
+	large := f.size > media.ContentHeadBytes
+	if large && e.whole == "" && !readThrough {
+		return false, 0, nil
 	}
 	asSeen := func(path string, size, mtimeMs int64, fileID string) (fileid.Info, bool) {
 		st, err := os.Lstat(path)
@@ -785,6 +813,33 @@ func (id *identifier) linkToCopy(f *seenFile) (linked bool, freed int64, err err
 		if _, ok := asSeen(o.path, f.size, o.mtimeMs, o.fileID); !ok {
 			continue
 		}
+		if large && readThrough {
+			if same, err := id.sameToTheEnd(ctx, f, o.path, wholeKey(o.fileID, f.size, o.mtimeMs), e.content); err != nil || !same {
+				if err != nil {
+					return false, 0, err
+				}
+				continue
+			}
+			// Reading took a while.
+			if _, ok := asSeen(f.path, f.size, f.mtimeMs, f.fileID); !ok {
+				return false, 0, nil
+			}
+			if _, ok := asSeen(o.path, f.size, o.mtimeMs, o.fileID); !ok {
+				continue
+			}
+			switch {
+			case e.whole == "":
+				if err := id.setWhole(e.content, f.size, e.head, f.whole); err != nil {
+					return false, 0, err
+				}
+				// Another content may have had that hash: the two are one now.
+				if e, err = id.entry(f.path); err != nil {
+					return false, 0, err
+				}
+			case e.whole != f.whole:
+				return false, 0, nil
+			}
+		}
 		if err := linkOver(o.path, f.path); err != nil {
 			if fileid.IsTooMany(err) {
 				continue
@@ -794,6 +849,11 @@ func (id *identifier) linkToCopy(f *seenFile) (linked bool, freed int64, err err
 		mtimeMs := o.mtimeMs
 		if f.mtimeMs < o.mtimeMs && os.Chtimes(o.path, time.Time{}, time.UnixMilli(f.mtimeMs)) == nil {
 			mtimeMs = f.mtimeMs
+			id.mu.Lock()
+			if whole, ok := id.compared[wholeKey(o.fileID, f.size, o.mtimeMs)]; ok {
+				id.compared[wholeKey(o.fileID, f.size, mtimeMs)] = whole
+			}
+			id.mu.Unlock()
 			// Every entry that names the file sees the new date.
 			if _, err := id.db.Exec(`UPDATE media SET seen_mtime = ? WHERE seen_file = ? AND seen_file IS NOT NULL AND content_id = ? AND seen_size = ? AND seen_mtime = ?`,
 				mtimeMs, o.fileID, e.content, f.size, o.mtimeMs); err != nil {
@@ -811,6 +871,41 @@ func (id *identifier) linkToCopy(f *seenFile) (linked bool, freed int64, err err
 		return true, freed, nil
 	}
 	return false, 0, nil
+}
+
+// wholeKey names a file as it was seen, for identifier.compared.
+func wholeKey(fileID string, size, mtimeMs int64) string {
+	return fmt.Sprintf("%s %d %d", fileID, size, mtimeMs)
+}
+
+// sameToTheEnd reads f and the file at other, of the same content, through,
+// and tells whether they hold the same bytes. The file is the very one f
+// would be linked to: another file of the content says nothing about it. It
+// is read once however many become names of it; key is its wholeKey. A file
+// that can't be read is not the same.
+func (id *identifier) sameToTheEnd(ctx context.Context, f *seenFile, other, key string, content int64) (bool, error) {
+	if err := id.readWholeOf(ctx, f); err != nil {
+		return false, ctx.Err()
+	}
+	id.mu.Lock()
+	whole, ok := id.compared[key]
+	if !ok {
+		// prepare may have read it, for a content without a whole-file hash.
+		if read, found := id.wholes[content]; found && read.path == other {
+			whole, ok = read.whole, true
+		}
+	}
+	id.mu.Unlock()
+	if !ok {
+		var err error
+		if whole, err = readWhole(ctx, other); err != nil {
+			return false, ctx.Err()
+		}
+	}
+	id.mu.Lock()
+	id.compared[key] = whole
+	id.mu.Unlock()
+	return whole == f.whole, nil
 }
 
 // identifyIngested gives the files Ingest added their content numbers, and
@@ -885,7 +980,20 @@ func identifyIngested(ctx context.Context, db *sql.DB, id *identifier, added, ch
 			if outcome, err = id.settle(ctx, it.f, false, stalePolicy{redo: redo && !it.added}); err != nil {
 				return err
 			}
-			if !it.added || (outcome != identCopy && outcome != identLinked) {
+			if !it.added {
+				// A file that was written again at a name of a linked file
+				// holds what it held, and is a copy now.
+				if link && outcome == identUnchanged {
+					done, bytes, err := id.linkAgain(ctx, it.f)
+					if done {
+						nowLinked++
+						freed += bytes
+					}
+					return err
+				}
+				return nil
+			}
+			if outcome != identCopy && outcome != identLinked {
 				return nil
 			}
 			if wasMoved, err = id.moveGoneEntry(ctx, it.f); err != nil || wasMoved {

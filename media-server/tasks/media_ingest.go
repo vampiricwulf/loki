@@ -19,7 +19,7 @@ var ingestOptions = []TaskOption{
 	{Name: "autotag", Label: "Auto Tag", Type: "bool", Description: "Queue ONNX autotag task for each file"},
 	{Name: "link", Label: "Link identical files", Type: "bool",
 		Description: "A new file with the same bytes as one already in the library on the same drive becomes another name of that file (a hard link), so the bytes are stored once. " +
-			"Both stay in the library. Local folders only."},
+			"So does a file of the library that another program wrote again as a copy of its own. Both stay in the library. Local folders only."},
 	{Name: "redo-changed", Label: "Redo results for files that changed", Type: "bool",
 		Description: "A file that was changed after it was processed has tags, faces and a fingerprint of its old bytes. " +
 			"Ticked, those are cleared and the file is handed to the next step to be worked out again. " +

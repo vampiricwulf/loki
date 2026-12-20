@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
@@ -141,5 +142,194 @@ func TestHashStepLinksCopiesThatWereHashedBefore(t *testing.T) {
 				t.Errorf("the log doesn't say three were linked:\n%s", log)
 			}
 		})
+	}
+}
+
+// linkedTwice is a file with two names that Ingest has seen: the second name
+// got its number without the file being read to the end.
+func linkedTwice(t *testing.T, db *sql.DB, dir string, data []byte) (a, b string) {
+	t.Helper()
+	a = write(t, filepath.Join(dir, "a.mp4"), data)
+	b = filepath.Join(dir, "b.mp4")
+	if err := os.Link(a, b); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(a, old, old); err != nil {
+		t.Fatal(err)
+	}
+	ingest(t, db, dir, "--link")
+	if ea, eb := entryOf(t, db, a), entryOf(t, db, b); ea.content == 0 || ea.content != eb.content || ea.whole != "" {
+		t.Fatalf("a %+v, b %+v", ea, eb)
+	}
+	return a, b
+}
+
+// writtenAgain puts a file of its own at a name of a linked file, as a
+// program does that fetches the file anew, with the date it gives it.
+func writtenAgain(t *testing.T, path string, data []byte) time.Time {
+	t.Helper()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	write(t, path, data)
+	date := time.Now().Add(-24 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(path, date, date); err != nil {
+		t.Fatal(err)
+	}
+	return date
+}
+
+// The entry is not new, so this is no new copy: the file is one that changed
+// and holds what it held.
+func TestIngestLinksACopyThatWasWrittenAgain(t *testing.T) {
+	for name, size := range map[string]int{"small": 5000, "large": media.ContentHeadBytes + 4096} {
+		t.Run(name, func(t *testing.T) {
+			dir := needLinks(t)
+			db := mediatest.NewLibrary(t, true)
+			data := fileBytes(1, size)
+			a, b := linkedTwice(t, db, dir, data)
+			old, _ := os.Stat(a)
+			writtenAgain(t, b, data)
+
+			log, out := ingest(t, db, dir, "--link")
+			if !sameFileOnDisk(t, a, b) {
+				t.Fatalf("b is still a file of its own\n%s", log)
+			}
+			if !strings.Contains(log, "Linked 1 file(s)") || len(out) != 0 {
+				t.Errorf("output %v, log:\n%s", out, log)
+			}
+			if st, _ := os.Stat(b); !st.ModTime().Equal(old.ModTime()) {
+				t.Errorf("the file's date is %v, want the older one %v", st.ModTime(), old.ModTime())
+			}
+			if got, err := os.ReadFile(b); err != nil || len(got) != size {
+				t.Errorf("b reads %d bytes (%v)", len(got), err)
+			}
+			if e := entryOf(t, db, a); size > media.ContentHeadBytes && len(e.whole) != 64 {
+				t.Errorf("both were read to the end, and the content has whole %q", e.whole)
+			}
+			heads, wholes := countReads(t)
+			log, out = ingest(t, db, dir, "--link")
+			if heads.Load()+wholes.Load() != 0 || len(out) != 0 || strings.Contains(log, "Linked") {
+				t.Errorf("%d head and %d whole read(s), output %v on the next run\n%s", heads.Load(), wholes.Load(), out, log)
+			}
+		})
+	}
+}
+
+func TestIngestLinksNothingWrittenAgainUnlessAsked(t *testing.T) {
+	dir := needLinks(t)
+	db := mediatest.NewLibrary(t, true)
+	data := fileBytes(1, 5000)
+	a, b := linkedTwice(t, db, dir, data)
+	writtenAgain(t, b, data)
+	if log, _ := ingest(t, db, dir); sameFileOnDisk(t, a, b) || strings.Contains(log, "Linked") {
+		t.Errorf("linked without being asked\n%s", log)
+	}
+}
+
+// The number of a linked file's names covers only how the file starts. What
+// was written at one of them may end otherwise, and is then no copy.
+func TestIngestDoesNotLinkAFileWrittenAgainWithAnotherEnd(t *testing.T) {
+	dir := needLinks(t)
+	db := mediatest.NewLibrary(t, true)
+	size := media.ContentHeadBytes + 4096
+	a, b := linkedTwice(t, db, dir, fileBytes(1, size))
+	other := fileBytes(1, size)
+	other[size-1]++
+	writtenAgain(t, b, other)
+
+	log, _ := ingest(t, db, dir, "--link")
+	if sameFileOnDisk(t, a, b) || strings.Contains(log, "Linked") {
+		t.Fatalf("linked to a file that ends otherwise\n%s", log)
+	}
+	if got, err := os.ReadFile(b); err != nil || len(got) != size || got[size-1] != other[size-1] {
+		t.Errorf("b no longer holds its own bytes (%v)", err)
+	}
+	if got, err := os.ReadFile(a); err != nil || len(got) != size || got[size-1] == other[size-1] {
+		t.Errorf("a no longer holds its own bytes (%v)", err)
+	}
+}
+
+// The link job writes nothing to the library. After it the entry of a name it
+// replaced still describes the file that was there, so Ingest takes the name
+// for a changed file. It is a name of the other file already.
+func TestIngestLeavesANameTheLinkJobReplaced(t *testing.T) {
+	for name, size := range map[string]int{"small": 5000, "large": media.ContentHeadBytes + 4096} {
+		t.Run(name, func(t *testing.T) {
+			dir := needLinks(t)
+			db := mediatest.NewLibrary(t, true)
+			data := fileBytes(1, size)
+			a, b := linkedTwice(t, db, dir, data)
+			writtenAgain(t, b, data)
+			ingest(t, db, dir)
+			if err := os.Remove(b); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Link(a, b); err != nil {
+				t.Fatal(err)
+			}
+
+			log, out := ingest(t, db, dir, "--link")
+			if !sameFileOnDisk(t, a, b) || strings.Contains(log, "Linked") || len(out) != 0 {
+				t.Errorf("one file %v, output %v, log:\n%s", sameFileOnDisk(t, a, b), out, log)
+			}
+			if ea, eb := entryOf(t, db, a), entryOf(t, db, b); eb.seenFileID == "" || eb.seenFileID != ea.seenFileID || eb.content != ea.content {
+				t.Errorf("a %+v, b %+v", ea, eb)
+			}
+			heads, wholes := countReads(t)
+			log, out = ingest(t, db, dir, "--link")
+			if heads.Load()+wholes.Load() != 0 || len(out) != 0 || strings.Contains(log, "Linked") {
+				t.Errorf("%d head and %d whole read(s), output %v on the next run\n%s", heads.Load(), wholes.Load(), out, log)
+			}
+		})
+	}
+}
+
+// A content can have a file that ends otherwise: one that was written again
+// before, and taken for unchanged by how it starts. A file is compared with
+// the very file it becomes a name of, not with any file of its content, and
+// the second file of a run is compared as the first was.
+func TestIngestLinksAFileWrittenAgainToTheFileItEquals(t *testing.T) {
+	dir := needLinks(t)
+	db := mediatest.NewLibrary(t, true)
+	size := media.ContentHeadBytes + 4096
+	data := fileBytes(1, size)
+	other := fileBytes(1, size)
+	other[size-1]++
+	a := write(t, filepath.Join(dir, "a.mp4"), data)
+	first, c, e := filepath.Join(dir, "0.mp4"), filepath.Join(dir, "c.mp4"), filepath.Join(dir, "e.mp4")
+	for _, name := range []string{first, c, e} {
+		if err := os.Link(a, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ingest(t, db, dir, "--link")
+	writtenAgain(t, first, other)
+	ingest(t, db, dir)
+	if e := entryOf(t, db, first); e.content != entryOf(t, db, a).content || e.whole != "" {
+		t.Fatalf("the file that ends otherwise is recorded as %+v", e)
+	}
+	writtenAgain(t, c, data)
+	writtenAgain(t, e, data)
+
+	_, wholes := countReads(t)
+	log, _ := ingest(t, db, dir, "--link")
+	for _, p := range []string{c, e} {
+		if !sameFileOnDisk(t, a, p) || sameFileOnDisk(t, first, p) {
+			t.Errorf("%s: a name of a %v, of 0 %v", filepath.Base(p), sameFileOnDisk(t, a, p), sameFileOnDisk(t, first, p))
+		}
+	}
+	if !strings.Contains(log, "Linked 2 file(s)") {
+		t.Errorf("the log doesn't say two were linked:\n%s", log)
+	}
+	// c and e, and each file they were compared with once: 0 and a.
+	if wholes.Load() != 4 {
+		t.Errorf("%d whole reads, want 4", wholes.Load())
+	}
+	for path, last := range map[string]byte{a: data[size-1], c: data[size-1], e: data[size-1], first: other[size-1]} {
+		if got, err := os.ReadFile(path); err != nil || len(got) != size || got[size-1] != last {
+			t.Errorf("%s no longer holds its own bytes (%v)", filepath.Base(path), err)
+		}
 	}
 }
