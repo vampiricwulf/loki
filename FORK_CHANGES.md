@@ -29,6 +29,8 @@ The version in `package.json` is the same as upstream's (2.41.0), and the fork d
 | 19 | [Thumbnail cleanup with the viewer open](#19-thumbnail-cleanup-with-the-viewer-open) | server | `431bc58` | small |
 | 20 | [Hard links for identical files](#20-hard-links-for-identical-files) | server | `b40854a` `1c537e0` `39acbca` (the last needs `17b9e30` from 6) | medium |
 | 21 | [One content, many files](#21-one-content-many-files) | server, viewer | `2f354b2` `8a75c0c` `455c239` `0fd2195` `4da2dce` `aacd623` `d035654` `554bf23` `98c146e` `d6004d0` `7eefe8e` `bc2338d` `458e465` `ffc4869` `dfcef00` (needs 5, 6, 7, 8, 10, 11, 13 to 17 and 20) | large |
+| 22 | [Autoplay needs the loops and the time](#22-autoplay-needs-the-loops-and-the-time) | viewer | `0b06216` | small |
+| 23 | [Loops of a short video are counted once](#23-loops-of-a-short-video-are-counted-once) | viewer | `028f097` | small |
 
 Each commit makes one change. The history is a straight line on top of upstream `master`:
 
@@ -126,6 +128,8 @@ gitGraph
   commit id: "458e465 the other names of a changed file"
   commit id: "ffc4869 older contents get their hash"
   commit id: "dfcef00 two more tests"
+  commit id: "0b06216 autoplay: loops and time"
+  commit id: "028f097 short video loops"
 ```
 
 ### Taking everything
@@ -133,7 +137,7 @@ gitGraph
 ```bash
 git remote add wulf https://github.com/vampiricwulf/loki.git
 git fetch wulf
-git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5 bccdf57 222b9af 2f354b2 8a75c0c 455c239 0fd2195 4da2dce aacd623 d035654 de1d35e cb48fa0 f6c2ffd 4293b75 554bf23 98c146e d6004d0 7eefe8e bc2338d 458e465 ffc4869 dfcef00
+git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5 bccdf57 222b9af 2f354b2 8a75c0c 455c239 0fd2195 4da2dce aacd623 d035654 de1d35e cb48fa0 f6c2ffd 4293b75 554bf23 98c146e d6004d0 7eefe8e bc2338d 458e465 ffc4869 dfcef00 0b06216 028f097
 ```
 
 The result is the same as this fork's `master`, apart from this guide and the README.
@@ -735,3 +739,30 @@ Not checked: the new options by eye in the web UI, and anything on Linux or macO
 ---
 
 The screenshots come from throwaway servers with eight or nine sample images, and 20 drawn ones for feature 10. The Media Browser paths were shortened to `D:\Media\` for display.
+
+## 22. Autoplay needs the loops and the time
+
+Commit `0b06216`, on its own.
+
+Autoplay has two settings, a time in seconds and a number of video loops. Each ran by itself, so with both set a file was left as soon as either was reached: a short clip after its loops, a long one when the time was up. The timer also kept its own beat and did not start again when the file changed.
+
+With both set, a video or animated GIF is now left when it has played its loops and has also been on screen for the time. Both are counted from when the file came on screen. If the time ends after the loops, the file is left then, in the middle of a loop.
+- **A long video goes by the time alone.** One at least ten times as long as the set time (`LOOPS_SKIPPED_AT` in `autoplay-controller.tsx`) would hold autoplay for minutes.
+- **A file that reports no loops goes by the time alone**: a still picture, a sound file, a GIF of one frame or whose frames can't be read, and a video that could not be played and is shown as a picture. Waiting for their loops would stop autoplay for good.
+- **With only one of the two set, nothing changes**, except that the time starts again with each file.
+- A paused video plays no loops, so autoplay stays on it until it plays again, unless it is long enough to go by the time.
+- A clip under two seconds needs feature 23 as well: without it its loops are counted several times over and are done too early.
+
+The viewers say what is on screen (`src/renderer/on-screen.ts`), because only a mounted viewer knows it:
+- **Which file.** The detail pane names the file it shows. The cursor's number is not enough: it moves under the same file while a folder is still loading, which would start the time again with every batch, and it stays when the file is deleted or the order changes. The loop count in the library's state is only set back when the cursor moves, so the loops are counted from the file's own start as well. Without a pane the cursor's number is used.
+- **Whether it loops.** The large video and the animated GIF register themselves while they show such a file, with the length of one loop once it is known. Until the length is known the file is waited for. Two panes can each show such a file.
+
+Tests: `autoplay.test.tsx` for the rule and `on-screen.test.tsx` for each way a viewer ends up with nothing that loops. Each of 26 single changes to the rule and the viewers makes one of them fail. The one line in `detail.tsx` that names the file has no test.
+
+## 23. Loops of a short video are counted once
+
+Commit `028f097`, on its own.
+
+The viewer counts a loop when one time update is in the last second of a video and the next is in its first second. In a video under two seconds those two windows overlap, so updates in the middle were counted too, and in one under a second every update was. Autoplay with a number of loops then left such a clip far too early: in the test, five passes through a 1.6-second clip counted six loops in place of four, and ten passes through a 0.6-second clip counted 24 in place of nine.
+
+The time now also has to have gone backwards. The check moved to `src/renderer/video-loop.ts`, with `video-loop.test.ts`.
