@@ -28,6 +28,7 @@ The version in `package.json` is the same as upstream's (2.40.0), and the fork d
 | 18 | [Shorter job records](#18-shorter-job-records) | server | `301f4ff` (needs `90a2009` from 8) | small |
 | 19 | [Thumbnail cleanup with the viewer open](#19-thumbnail-cleanup-with-the-viewer-open) | server | `431bc58` | small |
 | 20 | [Hard links for identical files](#20-hard-links-for-identical-files) | server | `b40854a` `1c537e0` `39acbca` (the last needs `17b9e30` from 6) | medium |
+| 21 | [One content, many files](#21-one-content-many-files) | server, viewer | `2f354b2` `8a75c0c` `455c239` `0fd2195` `4da2dce` `aacd623` `d035654` (needs 5, 6, 7, 8, 10, 11, 13 to 17 and 20) | large |
 
 Each commit makes one change. The history is a straight line on top of upstream `master`:
 
@@ -106,6 +107,13 @@ gitGraph
   commit id: "71a00d5 dates only move forward"
   commit id: "bccdf57 linked dates stay"
   commit id: "222b9af hide 100% matches"
+  commit id: "2f354b2 content numbers"
+  commit id: "8a75c0c one result per content"
+  commit id: "455c239 ingest knows contents"
+  commit id: "0fd2195 link identical files"
+  commit id: "4da2dce queue grouping and indexes"
+  commit id: "aacd623 example reordered"
+  commit id: "d035654 copies by whole file"
 ```
 
 ### Taking everything
@@ -113,7 +121,7 @@ gitGraph
 ```bash
 git remote add wulf https://github.com/vampiricwulf/loki.git
 git fetch wulf
-git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5 bccdf57 222b9af
+git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5 bccdf57 222b9af 2f354b2 8a75c0c 455c239 0fd2195 4da2dce aacd623 d035654
 ```
 
 The result is the same as this fork's `master`, apart from this guide and the README.
@@ -126,7 +134,7 @@ Use that feature's commits from the table, in the order shown. For example, to t
 git cherry-pick -x 94004f6 fc7db26 13834ed a4e7f08
 ```
 
-Within a group the commits build on each other, so take the whole group or a prefix of it. In feature 5, `4d27acc` is the base and the other five add to it. In feature 6, `94004f6` is the base, and `17b9e30` can be left out: it adds two jobs from features 8 and 10 to the example. Feature 7 needs the first two commits of feature 5, because its queries return the modified time. `1865476` is a separate fix that can be taken alone. The commits of feature 7 after `9b15f4a` are fixes to it. Each applies on its own after `9b15f4a`, except that `342518c` needs `1199373`, and `6cbdd43` needs the ones before it. Feature 8 needs feature 7, whose recorded queries its tests check; `a428d52` needs `90a2009`. In feature 10, the server's job (`d730758`) and the helper (`17a5add`) each apply alone; the rest needs feature 7. Features 10 and 11 meet in the key handling, so to take both in full use `d730758 17a5add f7bfbdf b2e331b 1e22568 9f631d1 225c8e1`, in that order, after feature 7. The two commits of feature 12 need nothing else, and `7a12c3b` can be taken without `982daa3`. In feature 13, `6ebb2a5`, `4dde266`, `89ab50a` and `e12da72` each apply alone; `114e4f4` needs `4d27acc` and `6ebb2a5`, and `f0a0d61` needs `4dde266`. Feature 4 needs feature 3: without it, `.m4v` and `.avif` files would be skipped for good instead of tagged.
+Within a group the commits build on each other, so take the whole group or a prefix of it. In feature 5, `4d27acc` is the base and the other five add to it. In feature 6, `94004f6` is the base, and `17b9e30` can be left out: it adds two jobs from features 8 and 10 to the example. Feature 7 needs the first two commits of feature 5, because its queries return the modified time. `1865476` is a separate fix that can be taken alone. The commits of feature 7 after `9b15f4a` are fixes to it. Each applies on its own after `9b15f4a`, except that `342518c` needs `1199373`, and `6cbdd43` needs the ones before it. Feature 8 needs feature 7, whose recorded queries its tests check; `a428d52` needs `90a2009`. In feature 10, the server's job (`d730758`) and the helper (`17a5add`) each apply alone; the rest needs feature 7. Features 10 and 11 meet in the key handling, so to take both in full use `d730758 17a5add f7bfbdf b2e331b 1e22568 9f631d1 225c8e1`, in that order, after feature 7. The two commits of feature 12 need nothing else, and `7a12c3b` can be taken without `982daa3`. In feature 13, `6ebb2a5`, `4dde266`, `89ab50a` and `e12da72` each apply alone; `114e4f4` needs `4d27acc` and `6ebb2a5`, and `f0a0d61` needs `4dde266`. Feature 4 needs feature 3: without it, `.m4v` and `.avif` files would be skipped for good instead of tagged. Feature 21 needs most of the others, as its section says, but its `4da2dce` applies alone.
 
 The ONNX workers (`cmd/onnxtag`, `cmd/embed`) are built separately from the server. Features 1 and 4 change them, so they need rebuilding with `media-server/scripts/fetch-bundled-deps.{ps1,sh}` as well as the server.
 
@@ -248,15 +256,16 @@ Commits `94004f6` (sockets), `fc7db26` (labels), `13834ed` (examples), `a4e7f08`
 
 ```mermaid
 flowchart LR
-  C[Clean Up Missing Media] -->|run next → run after| T[Clean Up Orphaned Thumbnails]
-  T -->|run next → run after| I[Ingest Media Files<br/>recursive]
-  Q[/Folder to add<br/>asked for when the workflow runs/] --> I
-  I -->|new files only| P[Process Media<br/>hash, dimensions, mtime,<br/>autotag, faces, embed]
-  P -->|run next → run after| G[Group Similar Files]
-  G -->|run next → run after| S[Speed Up Searches]
-  S -->|run next → run after| L[Hard Link Duplicates]
-  I -->|new files only| L
+  Q[/Folder to add<br/>asked for when the workflow runs/] --> I[Ingest Media Files<br/>recursive, link identical files]
+  I -->|run next → run after| C[Clean Up Missing Media]
+  C -->|run next → run after| T[Clean Up Orphaned Thumbnails]
+  T -->|run next → run after| P[Process Media<br/>hash, dimensions, mtime,<br/>autotag, faces, embed]
+  I -->|new and changed files| P
+  P -.->|queues when done| G[Group Similar Files]
+  G -.->|then| S[Speed Up Searches]
 ```
+
+This is the example with every feature taken. With `13834ed` alone it is Clean Up Missing Media, Clean Up Orphaned Thumbnails, Ingest and Process, in that order.
 
 ![The examples group in the workflow picker](docs/fork/editor-examples.png)
 
@@ -264,7 +273,7 @@ flowchart LR
 
 The example's Process step includes the `mtime` op from feature 5. Without feature 5, Process logs `Unknown operation "mtime"` and runs the other ops. To avoid the message, remove `mtime` from `tasks/examples/library-refresh.json`.
 
-**`17b9e30`** adds the last two steps, the jobs from features 10 and 8, so that a library is ready to browse when the workflow ends. Both also run when the folder held nothing new. `39acbca` from feature 20 adds Hard Link Duplicates after them. The screenshot above is older than these three steps.
+**`17b9e30`** adds the last two steps, the jobs from features 10 and 8, so that a library is ready to browse when the workflow ends. Both also run when the folder held nothing new. `39acbca` from feature 20 adds Hard Link Duplicates after them. `aacd623` from feature 21 puts Ingest first, has it link identical files, and has Process queue the two jobs, so the three added steps are gone again. The screenshot above shows the example as `13834ed` made it.
 
 **`a4e7f08`: run a saved workflow from the Home page.**
 - A Run a Workflow panel above Active Jobs lists saved workflows, with a box for each input the chosen workflow asks for at run time. Folder inputs get the library's path suggestions.
@@ -385,6 +394,7 @@ Within a step the order is as before: most pixels, then the bigger file. A file 
 **`840f663`: exact copies can be left out.** **Hide Exact Matches** in the settings, on by default:
 - The bar leaves out copies of the open picture, and shows only one of any other identical files. The number on a library item counts the same way. The list itself doesn't change.
 - Files are copies when their stored hash and size are the same. The hash covers the first 3 MB, which is enough to leave a file out of a view. A file that hasn't been hashed is like no other.
+- With `d035654` from feature 21, two files over 3 MB that start the same and end differently are no longer copies, once the Hash step has read them.
 - The server answers with the copies too: `copies` in `GET /api/similar-sets`, `copyOf` in `GET /api/similar-sets/near`. With an older server nothing is left out.
 
 **`222b9af`: files that score 100% can be left out too.** The same picture saved again, in another format or at another size has other bytes, so it isn't a copy, but the two score 100.0% and look the same. The setting of `840f663` becomes a choice of three, **Hide Similar Images That Are**: **Copies or 100% Matches** (the default), **Exact Copies**, or **Nothing**. A stored "No" for the old setting becomes Nothing. The desktop app and the web viewer were checked by their tests, not by eye.
@@ -564,6 +574,51 @@ In a test with 1,600 generated PNG files, 1,100 of them identical, 502 files wer
 **`b40854a`: replacing a linked file changes only that one.** The storage layer wrote uploads into the existing file, so every other name of it got the new contents as well. That also happened to files linked by other programs. It can be taken without the job.
 
 A program that edits a linked file in place still changes all its names.
+
+Feature 21 adds an option to Ingest and the Hash step that links a file as it comes in, and its `aacd623` takes the job's step out of the Library Refresh example again. The job stays, for a pass over a whole library.
+
+---
+
+## 21. One content, many files
+
+Commits `2f354b2` (content numbers), `8a75c0c` (one result per content), `455c239` (Ingest), `0fd2195` (linking), `4da2dce` (two checkboxes on Process), `aacd623` (the Library Refresh example) and `d035654` (copies in the viewer). They build on each other in that order, except that `4da2dce` applies to upstream `master` by itself; the jobs it queues are those of features 8 and 10. The others were checked on top of features 5, 6, 7, 8, 10, 11, 13 to 17 and 20.
+
+The library has an entry for each path, and everything known about a file hangs on that path. Two files with the same bytes were tagged, scanned for faces and embedded twice, and a file that was moved or renamed came back as a new entry without its tags. With this feature the library also records which contents each file holds, so the work is done once for each contents.
+
+**`2f354b2`: content numbers.**
+- A new `content` table has a row for each distinct contents: the size, the SHA-256 of the first 3 MB, which is the hash the library already stores, and the SHA-256 of the whole file where that was needed. `media.content_id` points to it. `media.seen_size`, `seen_mtime` and `seen_file` record the file's size, date and ID on the drive as they were when it was read.
+- The **Hash** step gives each entry its number. A file of up to 3 MB is known by its hash and size. A larger one is read to the end only when another contents has the same size and the same first 3 MB, and the file of that one is read then too.
+- A second name of a hard-linked file is recognised by the file's ID on the drive, and isn't read again.
+- An entry hashed before this has no number, so the Hash step no longer skips it: the first run over an older library reads the first 3 MB of every file again. A run started by the scheduler keeps the old rule and skips such entries, and so do files in a bucket, which get no number.
+- A hashed entry whose file is there but can't be read, such as one another program holds, is skipped as before and gets its number in a later run.
+- A file whose bytes are not the ones its entry was hashed from is counted in the job's log and left as it is. **Redo results for files that changed** on the Hash step clears its suggested tags, faces, fingerprint and dimensions and gives it a new number, but only in a run that also has Auto Tag, Faces or Embed to work them out again, and never in a scheduled run. An entry with a face a person assigned keeps its faces.
+- The tables are the same in the ordinary and the compact layout (feature 17), and the numbers survive a backup, a restore and a conversion either way. The desktop app and older builds ignore the new columns.
+
+**`8a75c0c`: one result per contents.**
+- Describe, Transcript, Text Capture, Dimensions, Auto Tag, Embed and Faces run once for each contents in a run, and the result is stored for every entry with those bytes. A copy that is processed later takes what another entry has, and the log says "taken from a copy".
+- With Overwrite the new result replaces the old one on every entry of the contents.
+- An entry with a face a person assigned keeps its own faces.
+- An entry whose file was changed and left as it is shares nothing, and loses its number once a result made from the new bytes is stored for it.
+
+**`455c239`: Ingest.**
+- Ingest gives new files their number. A new copy gets the results of the entry it is a copy of.
+- A new file with the contents of an entry whose own file is gone, while that drive can be reached, is that file moved or renamed: the entry takes the new path, with its tags, faces and everything else, and no second entry is made. This is why Ingest now comes before Clean Up Missing Media in the example.
+- Ingest notices files whose size or date changed since they were read. They are counted and left alone, or with **Redo results for files that changed** cleared and passed on to the next step.
+- Entries from before content numbers are left to the Hash step, apart from those with the same hash and size as a new file.
+
+**`0fd2195`: Link identical files**, an option on Ingest and on the Hash step. A file whose contents the library already has on the same drive becomes a hard link to that file, as the Hard Link Duplicates job of feature 20 would make it, without that job's pass over the whole library.
+- Both files must still be exactly as they were when read. A file over 3 MB is linked only when the whole file was compared.
+- The older of the two dates is kept, as in feature 20.
+
+**`4da2dce`: Group similar files and Speed up searches on Process.** Ticked, Process queues the jobs of features 10 and 8 when its files are done, the second after the first. They are jobs of their own, with their own progress and log. One that is already waiting isn't queued twice, and nothing is queued when Process fails.
+
+**`aacd623`: the Library Refresh example** uses all of this. It needs `39acbca` from feature 20, whose step it removes. See the diagram in [feature 6](#6-workflow-ordering-examples-and-running-from-home). A workflow saved from the older example keeps its old order until it is changed in the editor.
+
+**`d035654`: copies in the viewer.** Feature 10's "exact copies" were files with the same hash and size, so two large files that start the same counted as copies. They no longer do once the Hash step has told them apart. Entries without a number are compared as before. It needs `840f663` and `222b9af` from feature 10, and changes the server and the desktop app.
+
+Checked with the Go and desktop tests, and with a run on a throwaway server over ten generated files: six small PNGs and four files just over 3 MB, among them copies, hard links, a large file that differs only in its last byte and a file changed after it was hashed. The library was first put in the state an older build leaves it in, hashed and without numbers. The Hash step gave copies and linked names one number and the differing file its own, and left the changed file alone. A copy took its dimensions from another entry. Ingest moved the entry of a renamed file, linked a new copy and, when asked, cleared a changed file. Process queued both jobs.
+
+Not checked: the new options by eye in the web UI, and anything on Linux or macOS beyond `go vet`. No screenshot was taken.
 
 ---
 
