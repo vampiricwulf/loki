@@ -204,9 +204,11 @@ export function Detail({ offset = 0 }: { offset?: number }) {
     return () => window.removeEventListener('loki-media-updated', handler);
   }, [item?.path]);
 
-  // Autoplay times the file, not the cursor's place in the list.
+  // Autoplay times the file, not the cursor's place in the list: the listed
+  // one, which a look-alike from the side bar is shown in place of.
+  const timed = peekItem ?? libraryItem;
   useFileOnScreen(
-    offset === 0 && item ? `${item.path}\n${item.timeStamp ?? ''}` : null
+    offset === 0 && timed ? `${timed.path}\n${timed.timeStamp ?? ''}` : null
   );
 
   if (settings.controlMode === 'touchpad') {

@@ -1,5 +1,6 @@
 import { act, render } from '@testing-library/react';
 import AutoPlayController from '../renderer/components/controls/autoplay-controller';
+import { setDetailPeek } from '../renderer/detail-peek';
 import {
   gifLoopLength,
   useFileOnScreen,
@@ -10,9 +11,20 @@ import {
 // a video or animated GIF needs both; only one at least ten times as long as
 // the time goes by the time alone. A file that reports no loops goes by the
 // time, or autoplay would stop on it for good.
+//
+// A picture with look-alikes folded behind it plays them like frames, one a
+// second, and a pass through them all is a loop.
 
 let mockState: any;
-const mockSend = jest.fn();
+// Stands in for the library's state: the side bar's file that is shown.
+const mockSend = jest.fn((type: string, payload?: any) => {
+  const group = mockState.context.group;
+  if (type !== 'SIMILAR_SHOW' || !group) return;
+  mockState.context = {
+    ...mockState.context,
+    group: { ...group, at: group.paths.indexOf(payload.path) },
+  };
+});
 
 jest.mock('@xstate/react', () => ({
   useSelector: (_service: any, selector: any) => selector(mockState),
@@ -23,10 +35,20 @@ jest.mock('../renderer/state', () => {
   return {
     __esModule: true,
     GlobalStateContext: React.createContext({
-      libraryService: { send: (...args: any[]) => mockSend(...args) },
+      libraryService: {
+        send: (type: string, payload?: any) => mockSend(type, payload),
+        getSnapshot: () => mockState,
+      },
     }),
   };
 });
+
+// Which files the side bar holds is the library's business, tested in
+// autoplay-group.test.ts.
+jest.mock('../renderer/autoplay-group', () => ({
+  __esModule: true,
+  autoPlayGroup: (context: any) => context.group ?? null,
+}));
 
 type Looping = { length?: number } | null;
 
@@ -54,12 +76,21 @@ function show(looping: Looping, file: string | null) {
 }
 
 function start(
-  settings: { autoPlayTime: number | false; autoPlayVideoLoops: number | false },
+  settings: {
+    autoPlayTime: number | false;
+    autoPlayVideoLoops: number | false;
+  },
   looping: Looping,
-  file: string | null = null
+  file: string | null = null,
+  group: string[] | null = null
 ) {
   mockState = {
-    context: { settings, cursor: 0, videoPlayer: { loopCount: 0 } },
+    context: {
+      settings,
+      cursor: 0,
+      videoPlayer: { loopCount: 0 },
+      group: group && { paths: group, at: 0 },
+    },
   };
   const view = render(show(looping, file));
   let current = looping;
@@ -73,6 +104,14 @@ function start(
     },
     file(next: string) {
       shown = next;
+      again();
+    },
+    // The side bar's files change, or the user moves in them.
+    group(paths: string[] | null, at = mockState.context.group?.at ?? 0) {
+      mockState.context = {
+        ...mockState.context,
+        group: paths && { paths, at },
+      };
       again();
     },
     loops(count: number) {
@@ -94,13 +133,23 @@ function start(
   };
 }
 
-const pass = (seconds: number) =>
-  act(() => {
-    jest.advanceTimersByTime(seconds * 1000);
-  });
+// In steps, as a screen is drawn between one timer and the next.
+const pass = (seconds: number) => {
+  for (let left = Math.round(seconds * 1000); left > 0; left -= 100) {
+    act(() => {
+      jest.advanceTimersByTime(Math.min(100, left));
+    });
+  }
+};
 
 const moves = () =>
   mockSend.mock.calls.filter(([type]) => type === 'INCREMENT_CURSOR').length;
+
+// What autoplay did, in order: the files it showed and `next` for a move.
+const did = () =>
+  mockSend.mock.calls.map(([type, payload]) =>
+    type === 'SIMILAR_SHOW' ? payload.path : 'next'
+  );
 
 beforeEach(() => {
   jest.useFakeTimers();
@@ -109,6 +158,7 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.useRealTimers();
+  setDetailPeek(null);
 });
 
 const both = { autoPlayTime: 5, autoPlayVideoLoops: 2 };
@@ -288,6 +338,175 @@ describe('with only one of them', () => {
     expect(moves()).toBe(1);
     pass(0.2);
     expect(moves()).toBe(2);
+  });
+});
+
+describe('a picture with look-alikes behind it', () => {
+  const abc = ['a', 'b', 'c'];
+  const many = (count: number) =>
+    Array.from({ length: count }, (_, i) => `p${i}`);
+
+  it('shows each for a second and takes a pass through them as a loop', () => {
+    start({ autoPlayTime: 4, autoPlayVideoLoops: 2 }, null, 'a', abc);
+    pass(0.9);
+    expect(did()).toEqual([]);
+    pass(0.2);
+    expect(did()).toEqual(['b']);
+    pass(1);
+    expect(did()).toEqual(['b', 'c']);
+    pass(1);
+    expect(did()).toEqual(['b', 'c', 'a']);
+    pass(2.8);
+    expect(did()).toEqual(['b', 'c', 'a', 'b', 'c']);
+    // The second pass ends: back to the listed file, and on.
+    pass(0.2);
+    expect(did()).toEqual(['b', 'c', 'a', 'b', 'c', 'a', 'next']);
+  });
+
+  it('keeps showing them until the time is up when the passes are done early', () => {
+    start({ autoPlayTime: 10, autoPlayVideoLoops: 2 }, null, 'a', abc);
+    pass(9.9);
+    expect(moves()).toBe(0);
+    expect(did()).toEqual(['b', 'c', 'a', 'b', 'c', 'a', 'b', 'c', 'a']);
+    pass(0.2);
+    expect(did().slice(-1)).toEqual(['next']);
+    expect(moves()).toBe(1);
+  });
+
+  it('goes by the time alone when there are ten times as many as its seconds', () => {
+    start({ autoPlayTime: 2, autoPlayVideoLoops: 1 }, null, 'p0', many(20));
+    pass(1.9);
+    expect(did()).toEqual(['p1']);
+    pass(0.2);
+    expect(did()).toEqual(['p1', 'p0', 'next']);
+  });
+
+  it('keeps the pass when there are just under ten times as many', () => {
+    start({ autoPlayTime: 2, autoPlayVideoLoops: 1 }, null, 'p0', many(19));
+    pass(18.9);
+    expect(moves()).toBe(0);
+    pass(0.2);
+    expect(moves()).toBe(1);
+  });
+
+  it('leaves a still picture after its passes when only loops are set', () => {
+    start({ autoPlayTime: false, autoPlayVideoLoops: 1 }, null, 'a', abc);
+    pass(2.9);
+    expect(moves()).toBe(0);
+    pass(0.2);
+    expect(did()).toEqual(['b', 'c', 'a', 'next']);
+  });
+
+  it('shows them for as long as the time when only the time is set', () => {
+    start({ autoPlayTime: 3, autoPlayVideoLoops: false }, null, 'p0', many(5));
+    pass(2.9);
+    expect(did()).toEqual(['p1', 'p2']);
+    pass(0.2);
+    expect(did()).toEqual(['p1', 'p2', 'p0', 'next']);
+  });
+
+  it('takes no loop from a GIF among them', () => {
+    const item = start(
+      { autoPlayTime: 4, autoPlayVideoLoops: 2 },
+      { length: 0.5 },
+      'a',
+      abc
+    );
+    pass(0.5);
+    item.loops(5);
+    pass(5.4);
+    expect(moves()).toBe(0);
+    pass(0.2);
+    expect(moves()).toBe(1);
+  });
+
+  it('goes to the end of a group that grew during the pass', () => {
+    const item = start(
+      { autoPlayTime: false, autoPlayVideoLoops: 1 },
+      null,
+      'a',
+      abc
+    );
+    pass(1.5);
+    item.group([...abc, 'd', 'e']);
+    pass(3.4);
+    expect(did()).toEqual(['b', 'c', 'd', 'e']);
+    pass(0.2);
+    expect(did()).toEqual(['b', 'c', 'd', 'e', 'a', 'next']);
+  });
+
+  it('gives the listed file a full second when the others are found late', () => {
+    const item = start(
+      { autoPlayTime: false, autoPlayVideoLoops: 1 },
+      null,
+      'a'
+    );
+    pass(2.5);
+    item.group(abc);
+    pass(0.9);
+    expect(did()).toEqual([]);
+    pass(0.2);
+    expect(did()).toEqual(['b']);
+  });
+
+  it("starts a file's second when it is asked for, not when it is drawn", () => {
+    start({ autoPlayTime: false, autoPlayVideoLoops: 2 }, null, 'a', abc);
+    // The screen is drawn 80 ms after the first step was due.
+    act(() => {
+      jest.advanceTimersByTime(1080);
+    });
+    expect(did()).toEqual(['b']);
+    pass(0.97);
+    expect(did()).toEqual(['b', 'c']);
+  });
+
+  it('waits out the rest when its timer fires a moment early', () => {
+    start({ autoPlayTime: false, autoPlayVideoLoops: 2 }, null, 'a', abc);
+    pass(0.5);
+    // The clock reads 50 ms less than the timer counted.
+    jest.setSystemTime(Date.now() - 50);
+    pass(0.5);
+    expect(did()).toEqual([]);
+    pass(0.1);
+    expect(did()).toEqual(['b']);
+  });
+
+  it('gives a file the user moved to a full second', () => {
+    const item = start(
+      { autoPlayTime: false, autoPlayVideoLoops: 1 },
+      null,
+      'a',
+      many(5)
+    );
+    pass(0.5);
+    item.group(many(5), 2);
+    pass(0.9);
+    expect(did()).toEqual([]);
+    pass(0.2);
+    expect(did()).toEqual(['p3']);
+  });
+
+  it('starts with the listed file again when the list has no other', () => {
+    start({ autoPlayTime: false, autoPlayVideoLoops: 1 }, null, 'a', [
+      'a',
+      'b',
+    ]);
+    pass(2.1);
+    expect(did()).toEqual(['b', 'a', 'next']);
+    // The same file stays: a whole pass again, not the rest of the last.
+    pass(1.8);
+    expect(moves()).toBe(1);
+    pass(0.2);
+    expect(did()).toEqual(['b', 'a', 'next', 'b', 'a', 'next']);
+  });
+
+  it('leaves them alone while another file covers the picture', () => {
+    setDetailPeek('other');
+    start({ autoPlayTime: 4, autoPlayVideoLoops: 2 }, null, 'other', abc);
+    pass(3.9);
+    expect(did()).toEqual([]);
+    pass(0.2);
+    expect(did()).toEqual(['next']);
   });
 });
 
