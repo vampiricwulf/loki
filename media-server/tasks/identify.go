@@ -67,6 +67,20 @@ type identifier struct {
 	// older counts, by outcome, the entries from before content numbers
 	// that were numbered because a file like them was (contentFor).
 	older map[identifyOutcome]int64
+	// keepCopies has those of them that turned out to be copies kept in
+	// copies, for a caller that links copies (takeCopies).
+	keepCopies bool
+	copies     []*seenFile
+}
+
+// takeCopies hands over the entries from before content numbers that were
+// found to be copies since the last call.
+func (id *identifier) takeCopies() []*seenFile {
+	id.mu.Lock()
+	defer id.mu.Unlock()
+	out := id.copies
+	id.copies = nil
+	return out
 }
 
 // olderGiven is how many such entries had the outcome o.
@@ -482,6 +496,9 @@ func (id *identifier) contentFor(ctx context.Context, f *seenFile, older bool) (
 			}
 			id.mu.Lock()
 			id.older[outcome]++
+			if id.keepCopies && outcome == identCopy {
+				id.copies = append(id.copies, o)
+			}
 			id.mu.Unlock()
 		}
 		// One of them may be another name of this file, which then is known
@@ -704,11 +721,103 @@ func (id *identifier) moveGoneEntry(ctx context.Context, f *seenFile) (bool, err
 	return true, err
 }
 
+// linkToCopy makes the file of f, which was just identified, another name
+// of a file on its drive that holds the same content, so the bytes are stored
+// once. The file the library already knew is the one that stays. Nothing is
+// linked on trust:
+//   - both files must still be as they were when they were identified;
+//   - a large file only counts as the same when both were read to the end
+//     (the content then has its whole-file hash);
+//   - a read-only file is left, as its other names would become read-only.
+//
+// The file takes the older date of the two, as with the link job: a new
+// download of something old must not make the old one look new.
+func (id *identifier) linkToCopy(f *seenFile) (linked bool, freed int64, err error) {
+	if f.fileID == "" {
+		return false, 0, nil
+	}
+	volume, _, _ := strings.Cut(f.fileID, ":")
+	e, err := id.entry(f.path)
+	if err != nil || e.content == 0 || (f.size > media.ContentHeadBytes && e.whole == "") {
+		return false, 0, err
+	}
+	asSeen := func(path string, size, mtimeMs int64, fileID string) (fileid.Info, bool) {
+		st, err := os.Lstat(path)
+		if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0o200 == 0 || st.Size() != size || st.ModTime().UnixMilli() != mtimeMs {
+			return fileid.Info{}, false
+		}
+		info, err := fileid.Of(path)
+		return info, err == nil && fileIDString(info.ID) == fileID
+	}
+	own, ok := asSeen(f.path, f.size, f.mtimeMs, f.fileID)
+	if !ok {
+		return false, 0, nil
+	}
+	rows, err := id.db.Query(`SELECT path, seen_mtime, seen_file FROM media
+		WHERE content_id = ? AND content_id IS NOT NULL AND path <> ? AND seen_size = ? AND seen_mtime IS NOT NULL AND seen_file IS NOT NULL ORDER BY path`,
+		e.content, f.path, f.size)
+	if err != nil {
+		return false, 0, err
+	}
+	type other struct {
+		path, fileID string
+		mtimeMs      int64
+	}
+	var others []other
+	for rows.Next() {
+		var o other
+		if err := rows.Scan(&o.path, &o.mtimeMs, &o.fileID); err != nil {
+			rows.Close()
+			return false, 0, err
+		}
+		others = append(others, o)
+	}
+	if err := rows.Close(); err != nil {
+		return false, 0, err
+	}
+	for _, o := range others {
+		if o.fileID == f.fileID {
+			return false, 0, nil // a name of this file already
+		}
+		if v, _, _ := strings.Cut(o.fileID, ":"); v != volume {
+			continue
+		}
+		if _, ok := asSeen(o.path, f.size, o.mtimeMs, o.fileID); !ok {
+			continue
+		}
+		if err := linkOver(o.path, f.path); err != nil {
+			if fileid.IsTooMany(err) {
+				continue
+			}
+			return false, 0, nil // in use, or not allowed: it stays a copy
+		}
+		mtimeMs := o.mtimeMs
+		if f.mtimeMs < o.mtimeMs && os.Chtimes(o.path, time.Time{}, time.UnixMilli(f.mtimeMs)) == nil {
+			mtimeMs = f.mtimeMs
+			// Every entry that names the file sees the new date.
+			if _, err := id.db.Exec(`UPDATE media SET seen_mtime = ? WHERE seen_file = ? AND seen_file IS NOT NULL AND content_id = ? AND seen_size = ? AND seen_mtime = ?`,
+				mtimeMs, o.fileID, e.content, f.size, o.mtimeMs); err != nil {
+				return true, 0, err
+			}
+		}
+		if _, err := id.db.Exec(`UPDATE media SET seen_mtime = ?, seen_file = ? WHERE path = ?`, mtimeMs, o.fileID, f.path); err != nil {
+			return true, 0, err
+		}
+		// Names outside the library still hold the old file.
+		if own.Links == 1 {
+			freed = f.size
+		}
+		f.fileID, f.mtimeMs = o.fileID, mtimeMs
+		return true, freed, nil
+	}
+	return false, 0, nil
+}
+
 // identifyIngested gives the files Ingest added their content numbers, and
 // looks again at the ones whose size or date is not what was last seen. It
 // returns the entries whose results were cleared, for the next step to work
 // out again.
-func identifyIngested(ctx context.Context, db *sql.DB, id *identifier, added, changed []string, redo bool, say func(format string, a ...any)) (redone []string, err error) {
+func identifyIngested(ctx context.Context, db *sql.DB, id *identifier, added, changed []string, redo, link bool, say func(format string, a ...any)) (redone []string, err error) {
 	type item struct {
 		path  string
 		added bool
@@ -745,6 +854,8 @@ func identifyIngested(ctx context.Context, db *sql.DB, id *identifier, added, ch
 
 	kinds := allSharedResults(ActiveEmbedModel().ID)
 	var fresh, copies, linked, moved, cleared, left, unread, done int
+	var nowLinked int
+	var freed int64
 	next := time.Now().Add(scanHeartbeatInterval)
 	for it := range seen {
 		if err != nil {
@@ -780,7 +891,18 @@ func identifyIngested(ctx context.Context, db *sql.DB, id *identifier, added, ch
 			if wasMoved, err = id.moveGoneEntry(ctx, it.f); err != nil || wasMoved {
 				return err
 			}
-			return attachResults(db, it.path, kinds)
+			if err := attachResults(db, it.path, kinds); err != nil {
+				return err
+			}
+			if link && outcome == identCopy {
+				done, bytes, err := id.linkToCopy(it.f)
+				if done {
+					nowLinked++
+					freed += bytes
+				}
+				return err
+			}
+			return nil
 		})
 		switch {
 		case err != nil:
@@ -811,6 +933,9 @@ func identifyIngested(ctx context.Context, db *sql.DB, id *identifier, added, ch
 	say("Contents: %d new, %d a copy of another entry, %d another name of a linked file, %d moved from a path that is gone", fresh, copies, linked, moved)
 	if n := id.olderGiven(identFresh) + id.olderGiven(identCopy) + id.olderGiven(identLinked); n > 0 {
 		say("%d entries from before content numbers got theirs too, because a file here has the same hash and size", n)
+	}
+	if nowLinked > 0 {
+		say("Linked %d file(s) to the copy the library already had, freeing %s", nowLinked, media.FormatBytes(freed))
 	}
 	if cleared > 0 {
 		say("%d changed since they were processed: their tags, faces and fingerprint were cleared for the next step to work out again", cleared)

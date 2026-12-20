@@ -234,7 +234,7 @@ scanLoop:
 	outputs := insertedFiles
 	if ident != nil && len(insertedFiles)+len(changedFiles) > 0 {
 		say := func(format string, a ...any) { q.PushJobStdout(j.ID, fmt.Sprintf(format, a...)) }
-		redone, err := identifyIngested(ctx, q.Db, ident, insertedFiles, changedFiles, opts.RedoChanged, say)
+		redone, err := identifyIngested(ctx, q.Db, ident, insertedFiles, changedFiles, opts.RedoChanged, opts.Link, say)
 		outputs = append(append([]string{}, insertedFiles...), redone...)
 		if ctx.Err() != nil {
 			_ = q.RegisterOutputFiles(j.ID, outputs)

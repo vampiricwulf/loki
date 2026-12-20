@@ -150,6 +150,8 @@ func prepareTranscribeOp(run *ItemRun) (*ItemProcessor, error) {
 var modelOps = map[string]bool{"autotag": true, "faces": true, "embed": true}
 
 var hashOptions = []TaskOption{
+	{Name: "link", Label: "Link identical files", Type: "bool",
+		Description: "A file with the same bytes as another one in the library on the same drive becomes another name of that file (a hard link), so the bytes are stored once. Both stay in the library."},
 	{Name: "redo-changed", Label: "Redo results for files that changed", Type: "bool",
 		Description: "A file that was changed after it was processed has tags, faces and a fingerprint of its old bytes. " +
 			"Ticked, and with Auto Tag, Faces or Embed in the same run, those are cleared and worked out again. " +
@@ -173,7 +175,12 @@ func prepareHashOp(run *ItemRun) (*ItemProcessor, error) {
 	}
 	policy := stalePolicy{redo: redo && models && !run.Background}
 
+	link, _ := run.Opts["link"].(bool)
+	if ident != nil {
+		ident.keepCopies = link
+	}
 	var counts [identStale + 1]atomic.Int64
+	var nowLinked, freed atomic.Int64
 	plain := func(path string) bool { return ident == nil || !identifiable(path) }
 	return &ItemProcessor{
 		// The op writes hash AND size; a hash alone must not skip the item, or
@@ -218,6 +225,27 @@ func prepareHashOp(run *ItemRun) (*ItemProcessor, error) {
 							return err
 						}
 						counts[outcome].Add(1)
+						if !link {
+							return nil
+						}
+						// The copies among the entries numbered along the way
+						// are not looked at again in this run: link them now,
+						// after this file, so that all end up as one file and
+						// not as two pairs.
+						var copies []*seenFile
+						if outcome == identCopy {
+							copies = append(copies, f)
+						}
+						for _, c := range append(copies, ident.takeCopies()...) {
+							done, bytes, err := ident.linkToCopy(c)
+							if done {
+								nowLinked.Add(1)
+								freed.Add(bytes)
+							}
+							if err != nil {
+								return err
+							}
+						}
 						return nil
 					},
 					Detail: "hash generated",
@@ -269,6 +297,9 @@ func prepareHashOp(run *ItemRun) (*ItemProcessor, error) {
 			say := func(format string, a ...any) { run.Queue.PushJobStdout(run.Job.ID, fmt.Sprintf(format, a...)) }
 			say("Contents: %d new, %d a copy of another entry, %d another name of a linked file, %d changed and cleared to be worked out again",
 				n(identFresh), n(identCopy), n(identLinked), n(identChanged))
+			if nowLinked.Load() > 0 {
+				say("Linked %d file(s) to a copy in the library, freeing %s", nowLinked.Load(), media.FormatBytes(freed.Load()))
+			}
 			if n(identStale) > 0 {
 				say("%d have other bytes than the ones their tags, faces and fingerprint were made from. They were left as they are. "+
 					"To work them out again, run Hash with \"Redo results for files that changed\" ticked, together with Auto Tag, Faces or Embed.", n(identStale))
