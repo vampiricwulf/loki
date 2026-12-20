@@ -36,4 +36,4 @@ See **[FORK_CHANGES.md](FORK_CHANGES.md)** for the full guide: commit hashes, wh
 
 ## Versioning
 
-The version in `package.json` stays the same as upstream's (currently 2.40.0). This fork publishes no releases, and its Release workflow is disabled.
+The version in `package.json` stays the same as upstream's (currently 2.41.0). This fork publishes no releases, and its Release workflow is disabled.

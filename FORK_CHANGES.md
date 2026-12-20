@@ -2,7 +2,7 @@
 
 This fork carries a handful of changes on top of [SteveCastle/loki](https://github.com/SteveCastle/loki) `master`. Each feature below can be taken on its own. Every group was cherry-picked onto upstream `master` by itself and checked to apply cleanly, build (`go build ./...`) and pass the Go tests for `tasks`, `media` and the server package.
 
-The version in `package.json` is the same as upstream's (2.40.0), and the fork doesn't publish releases.
+The version in `package.json` is the same as upstream's (2.41.0), and the fork doesn't publish releases.
 
 ## At a glance
 
