@@ -2264,6 +2264,11 @@ func InitializeSchema(db *sql.DB) error {
 	// zero timestamp.
 	_, _ = db.Exec(`ALTER TABLE media ADD COLUMN mtime INTEGER`)
 
+	// Content numbers: see content.go.
+	if err := EnsureContentSchema(db); err != nil {
+		return err
+	}
+
 	// Create battle table — append-only log of battle-mode votes. The elo
 	// column on media is a derived cache; this log is the source of truth,
 	// enabling recomputation, rematch suppression, and per-item match counts

@@ -71,6 +71,7 @@ type ItemRun struct {
 	Job       *jobqueue.Job
 	Queue     *jobqueue.Queue
 	Opts      map[string]any // this op's options, unprefixed keys
+	Ops       []string       // every op of this run, in the order they are applied
 	Overwrite bool
 	FromQuery bool
 	Items     []string // all resolved items (for prepare-time prefetch)
@@ -324,6 +325,7 @@ func runItemOps(j *jobqueue.Job, q *jobqueue.Queue, opIDs []string, prefixed boo
 	run := &ItemRun{
 		Job:        j,
 		Queue:      q,
+		Ops:        opNames,
 		Overwrite:  overwrite,
 		FromQuery:  res.FromQuery,
 		Items:      items,

@@ -44,7 +44,11 @@ var compactSchema = []string{
 		description TEXT,
 		transcript TEXT,
 		preview BLOB,
-		id INTEGER PRIMARY KEY AUTOINCREMENT
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		content_id INTEGER,
+		seen_size INTEGER,
+		seen_mtime INTEGER,
+		seen_file TEXT
 	)`,
 	// assignments is the number of file_tag rows, so that listing the tags with
 	// their counts doesn't read those.

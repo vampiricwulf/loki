@@ -1,0 +1,661 @@
+package tasks
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"sync"
+
+	"github.com/stevecastle/shrike/fileid"
+	"github.com/stevecastle/shrike/media"
+)
+
+// Identifying a file gives its entry a content number, see media/content.go.
+//
+// Reading and deciding are apart, because the files are read by several
+// workers and two of them must not both decide that a content is new:
+//
+//	seeFile  stats the file
+//	prepare  reads what the decision will need (any worker, writes nothing)
+//	settle   decides and writes (one caller at a time: the committer)
+//
+// settle looks everything up again, so what prepare found is a hint about
+// what to read and never the answer.
+
+// seenFile is a file as it was found on disk.
+type seenFile struct {
+	path    string
+	size    int64
+	mtimeMs int64
+	fileID  string // "volume:file" in hex; empty where the drive has no stable ids
+	head    string // SHA-256 of the first media.ContentHeadBytes, once read
+	whole   string // SHA-256 of all of it, once read
+	// secondName is set when the file turned out to be another name of a
+	// file whose content was new in this very call (contentFor).
+	secondName bool
+}
+
+type identifyOutcome int
+
+const (
+	identUnchanged identifyOutcome = iota // as it was last seen
+	identLinked                           // another name of a file that has a number
+	identFresh                            // a content no other entry has
+	identCopy                             // a content another entry has
+	identChanged                          // other bytes than its results were made from; those are cleared
+	identStale                            // other bytes than its results were made from; left as it is
+)
+
+// stalePolicy says what happens to an entry whose file has other bytes than
+// the library recorded for it: its tags, faces and fingerprint describe the
+// old bytes. Unless redo is set it is left exactly as it is, so that the
+// evidence (the old hash, or the old stamp) is still there for a later run.
+type stalePolicy struct{ redo bool }
+
+type identifier struct {
+	db *sql.DB
+
+	mu     sync.Mutex
+	wholes map[int64]string // whole-file hashes read for contents that had none
+	// older counts, by outcome, the entries from before content numbers
+	// that were numbered because a file like them was (contentFor).
+	older map[identifyOutcome]int64
+}
+
+// olderGiven is how many such entries had the outcome o.
+func (id *identifier) olderGiven(o identifyOutcome) int64 {
+	id.mu.Lock()
+	defer id.mu.Unlock()
+	return id.older[o]
+}
+
+// newIdentifier is nil for a library without content numbers.
+func newIdentifier(db *sql.DB) *identifier {
+	if !media.HasContentColumns(db) {
+		return nil
+	}
+	return &identifier{db: db, wholes: map[int64]string{}, older: map[identifyOutcome]int64{}}
+}
+
+// identifiable tells whether a path is a file this can look at.
+func identifiable(path string) bool { return !strings.Contains(path, "://") }
+
+func seeFile(path string) (*seenFile, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a file", path)
+	}
+	f := &seenFile{path: path, size: st.Size(), mtimeMs: st.ModTime().UnixMilli()}
+	// A file id is only kept where it stays with the file: FAT and network
+	// drives make them up.
+	if fileid.CanLink(path) {
+		if info, err := fileid.Of(path); err == nil {
+			f.fileID = fileIDString(info.ID)
+		}
+	}
+	return f, nil
+}
+
+func fileIDString(id fileid.ID) string { return fmt.Sprintf("%x:%x", id.Volume, id.File) }
+
+// Variables, so that a test can count the reads.
+var (
+	readHead = func(path string) (string, error) {
+		file, err := os.Open(path)
+		if err != nil {
+			return "", err
+		}
+		defer file.Close()
+		return hashFirstNBytes(file, media.ContentHeadBytes)
+	}
+	readWhole = func(ctx context.Context, path string) (string, error) {
+		file, err := os.Open(path)
+		if err != nil {
+			return "", err
+		}
+		defer file.Close()
+		sum := sha256.New()
+		buf := make([]byte, 1<<20)
+		for {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			n, err := file.Read(buf)
+			sum.Write(buf[:n])
+			if errors.Is(err, io.EOF) {
+				return hex.EncodeToString(sum.Sum(nil)), nil
+			}
+			if err != nil {
+				return "", err
+			}
+		}
+	}
+)
+
+type entryRow struct {
+	found      bool
+	content    int64 // 0: none
+	seenSize   int64
+	seenMtime  int64
+	hash       string
+	size       int64
+	head       string // of its content
+	whole      string
+	contentLen int64
+}
+
+func (id *identifier) entry(path string) (entryRow, error) {
+	var e entryRow
+	err := id.db.QueryRow(`SELECT COALESCE(m.content_id, 0), COALESCE(m.seen_size, -1), COALESCE(m.seen_mtime, -1),
+		COALESCE(m.hash, ''), COALESCE(m.size, 0), COALESCE(c.head, ''), COALESCE(c.whole, ''), COALESCE(c.size, 0)
+		FROM media m LEFT JOIN content c ON c.id = m.content_id WHERE m.path = ?`, path).
+		Scan(&e.content, &e.seenSize, &e.seenMtime, &e.hash, &e.size, &e.head, &e.whole, &e.contentLen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return e, nil
+	}
+	e.found = err == nil
+	return e, err
+}
+
+func (e entryRow) asSeen(f *seenFile) bool {
+	return e.content != 0 && e.seenSize == f.size && e.seenMtime == f.mtimeMs
+}
+
+// sameFile finds an identified entry that is another name of this file, or
+// was its name before it was renamed: the drive gives both the same id. An
+// id can be used again once a file is deleted, so it only counts together
+// with the size and the date, and not while the other path holds another file.
+func (id *identifier) sameFile(f *seenFile) (content int64, found bool, err error) {
+	if f.fileID == "" {
+		return 0, false, nil
+	}
+	rows, err := id.db.Query(`SELECT path, content_id FROM media
+		WHERE seen_file = ? AND seen_file IS NOT NULL AND seen_size = ? AND seen_mtime = ? AND content_id IS NOT NULL AND path <> ?`,
+		f.fileID, f.size, f.mtimeMs, f.path)
+	if err != nil {
+		return 0, false, err
+	}
+	type other struct {
+		path    string
+		content int64
+	}
+	var others []other
+	for rows.Next() {
+		var o other
+		if err := rows.Scan(&o.path, &o.content); err != nil {
+			rows.Close()
+			return 0, false, err
+		}
+		others = append(others, o)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, false, err
+	}
+	for _, o := range others {
+		if info, err := fileid.Of(o.path); err == nil {
+			if fileIDString(info.ID) == f.fileID {
+				return o.content, true, nil
+			}
+			continue
+		}
+		if media.PathGone(o.path) {
+			return o.content, true, nil
+		}
+	}
+	return 0, false, nil
+}
+
+// prepare reads what settle will need. With force every file is read, which
+// finds the one that was changed and given its old date back.
+func (id *identifier) prepare(ctx context.Context, f *seenFile, force bool) error {
+	if !force {
+		e, err := id.entry(f.path)
+		if err != nil {
+			return err
+		}
+		if e.asSeen(f) {
+			return nil
+		}
+		if _, found, err := id.sameFile(f); err != nil || found {
+			return err
+		}
+	}
+	head, err := readHead(f.path)
+	if err != nil {
+		return fmt.Errorf("read: %w", err)
+	}
+	f.head = head
+	if f.size <= media.ContentHeadBytes {
+		return nil
+	}
+	// A large file is read through only when another starts the same way.
+	others, err := id.contents(f.size, f.head)
+	if err != nil || len(others) == 0 {
+		return err
+	}
+	if f.whole, err = readWhole(ctx, f.path); err != nil {
+		return fmt.Errorf("read: %w", err)
+	}
+	for _, c := range others {
+		if c.whole == "" {
+			if _, _, err := id.wholeOf(ctx, c.id, f.path); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+type contentRow struct {
+	id    int64
+	whole string
+}
+
+func (id *identifier) contents(size int64, head string) ([]contentRow, error) {
+	rows, err := id.db.Query(`SELECT id, whole FROM content WHERE size = ? AND head = ? ORDER BY id`, size, head)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []contentRow
+	for rows.Next() {
+		var c contentRow
+		if err := rows.Scan(&c.id, &c.whole); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// wholeOf reads a file of a content that has no whole-file hash yet, and
+// remembers the answer for settle to store. ok is false when none of its
+// files can be read just now. A file counts only while it is as it was last
+// seen: otherwise its bytes may no longer be that content's.
+func (id *identifier) wholeOf(ctx context.Context, content int64, not string) (whole string, ok bool, err error) {
+	id.mu.Lock()
+	defer id.mu.Unlock()
+	if w, ok := id.wholes[content]; ok {
+		return w, true, nil
+	}
+	rows, err := id.db.Query(`SELECT path, seen_size, seen_mtime FROM media WHERE content_id = ? AND content_id IS NOT NULL AND path <> ?`, content, not)
+	if err != nil {
+		return "", false, err
+	}
+	type file struct {
+		path        string
+		size, mtime int64
+	}
+	var files []file
+	for rows.Next() {
+		var f file
+		if err := rows.Scan(&f.path, &f.size, &f.mtime); err != nil {
+			rows.Close()
+			return "", false, err
+		}
+		files = append(files, f)
+	}
+	if err := rows.Close(); err != nil {
+		return "", false, err
+	}
+	for _, f := range files {
+		st, err := os.Stat(f.path)
+		if err != nil || st.Size() != f.size || st.ModTime().UnixMilli() != f.mtime {
+			continue
+		}
+		w, err := readWhole(ctx, f.path)
+		if err != nil {
+			if ctx.Err() != nil {
+				return "", false, ctx.Err()
+			}
+			continue
+		}
+		id.wholes[content] = w
+		return w, true, nil
+	}
+	return "", false, nil
+}
+
+// settle gives the entry of f its content number and records how the file
+// looked. It is not safe to call from two goroutines at once.
+func (id *identifier) settle(ctx context.Context, f *seenFile, force bool, policy stalePolicy) (identifyOutcome, error) {
+	return id.settleOne(ctx, f, force, policy, true)
+}
+
+// settleOne is settle. older is whether the entries from before content
+// numbers that look like copies of f get their number first (contentFor);
+// those are settled without it, or each would send for the other.
+func (id *identifier) settleOne(ctx context.Context, f *seenFile, force bool, policy stalePolicy, older bool) (identifyOutcome, error) {
+	e, err := id.entry(f.path)
+	if err != nil {
+		return 0, err
+	}
+	if !e.found {
+		return 0, fmt.Errorf("%s is not in the library", f.path)
+	}
+	if !force {
+		if e.asSeen(f) {
+			return identUnchanged, nil
+		}
+		if e.content == 0 {
+			if content, found, err := id.sameFile(f); err != nil {
+				return 0, err
+			} else if found {
+				var head string
+				if err := id.db.QueryRow(`SELECT head FROM content WHERE id = ?`, content).Scan(&head); err != nil {
+					return 0, err
+				}
+				// The stored hash may be of other bytes, as below.
+				if e.hash == "" || e.hash == head || policy.redo {
+					if e.hash != "" && e.hash != head {
+						if err := clearDerived(id.db, f.path); err != nil {
+							return 0, err
+						}
+					}
+					f.head = head
+					return identLinked, id.record(f, content, e)
+				}
+			}
+		}
+	}
+	if f.head == "" {
+		if f.head, err = readHead(f.path); err != nil {
+			return 0, fmt.Errorf("read: %w", err)
+		}
+	}
+
+	outcome := identFresh
+	switch {
+	case e.content != 0 && e.contentLen == f.size && e.head == f.head:
+		// Its own content, as far as that was ever read.
+		same := true
+		if e.whole != "" && f.size > media.ContentHeadBytes {
+			if err := id.readWholeOf(ctx, f); err != nil {
+				return 0, err
+			}
+			same = f.whole == e.whole
+		}
+		if same {
+			return identUnchanged, id.record(f, e.content, e)
+		}
+		fallthrough
+	case e.content != 0, e.hash != "" && (e.hash != f.head || (e.size > 0 && e.size != f.size)):
+		if !policy.redo {
+			return identStale, nil
+		}
+		if err := clearDerived(id.db, f.path); err != nil {
+			return 0, err
+		}
+		outcome = identChanged
+	}
+
+	content, isNew, err := id.contentFor(ctx, f, older)
+	if err != nil {
+		return 0, err
+	}
+	if !isNew && outcome == identFresh {
+		outcome = identCopy
+		if f.secondName {
+			outcome = identLinked
+		}
+	}
+	return outcome, id.record(f, content, e)
+}
+
+func (id *identifier) readWholeOf(ctx context.Context, f *seenFile) (err error) {
+	if f.whole == "" {
+		if f.whole, err = readWhole(ctx, f.path); err != nil {
+			return fmt.Errorf("read: %w", err)
+		}
+	}
+	return nil
+}
+
+// record writes the content number, how the file looked, and the hash and
+// size the Hash step has always stored.
+func (id *identifier) record(f *seenFile, content int64, was entryRow) error {
+	var fileID any
+	if f.fileID != "" {
+		fileID = f.fileID
+	}
+	if _, err := id.db.Exec(`UPDATE media SET content_id = ?, seen_size = ?, seen_mtime = ?, seen_file = ?, hash = ?, size = ? WHERE path = ?`,
+		content, f.size, f.mtimeMs, fileID, f.head, f.size, f.path); err != nil {
+		return err
+	}
+	if was.hash == "" {
+		notifyProgress(ProgressHash, 1)
+	}
+	if was.size <= 0 {
+		notifyProgress(ProgressSize, 1)
+	}
+	return nil
+}
+
+// contentFor finds the content with the bytes of f, or makes it.
+func (id *identifier) contentFor(ctx context.Context, f *seenFile, older bool) (content int64, isNew bool, err error) {
+	if older {
+		// An entry from before content numbers whose stored hash and size are
+		// this file's is probably a copy: it gets its number first, so that
+		// the two are known as copies now and not after some later run.
+		paths, err := id.unnumbered(f)
+		if err != nil {
+			return 0, false, err
+		}
+		// For the log: of the names of one file, one is the file and the
+		// others are its names, whichever came first here.
+		nameIsNew := false
+		for _, path := range paths {
+			o, err := seeFile(path)
+			if err != nil {
+				continue
+			}
+			name := o.fileID != "" && o.fileID == f.fileID && o.size == f.size
+			if name {
+				// Another name of this very file: it is read already.
+				o.head, o.whole = f.head, f.whole
+			} else if err := id.prepare(ctx, o, false); err != nil {
+				if ctx.Err() != nil {
+					return 0, false, ctx.Err()
+				}
+				continue
+			}
+			outcome, err := id.settleOne(ctx, o, false, stalePolicy{}, false)
+			if err != nil {
+				return 0, false, err
+			}
+			if name && outcome == identFresh {
+				nameIsNew = true
+			} else if name && outcome == identCopy {
+				outcome = identLinked
+			}
+			id.mu.Lock()
+			id.older[outcome]++
+			id.mu.Unlock()
+		}
+		// One of them may be another name of this file, which then is known
+		// without reading it to the end.
+		if len(paths) > 0 {
+			if same, found, err := id.sameFile(f); err != nil {
+				return 0, false, err
+			} else if found {
+				var head string
+				if err := id.db.QueryRow(`SELECT head FROM content WHERE id = ?`, same).Scan(&head); err != nil {
+					return 0, false, err
+				}
+				if head == f.head {
+					f.secondName = nameIsNew
+					return same, false, nil
+				}
+			}
+		}
+	}
+
+	others, err := id.contents(f.size, f.head)
+	if err != nil {
+		return 0, false, err
+	}
+	if f.size <= media.ContentHeadBytes {
+		// The head is the whole file.
+		if len(others) > 0 {
+			return others[0].id, false, nil
+		}
+		content, err = id.insert(f.size, f.head, "")
+		return content, true, err
+	}
+	if len(others) == 0 {
+		content, err = id.insert(f.size, f.head, "")
+		return content, true, err
+	}
+	if err := id.readWholeOf(ctx, f); err != nil {
+		return 0, false, err
+	}
+	var unread []int64
+	for _, c := range others {
+		if c.whole != "" {
+			continue
+		}
+		whole, ok, err := id.wholeOf(ctx, c.id, f.path)
+		if err != nil {
+			return 0, false, err
+		}
+		if !ok {
+			unread = append(unread, c.id)
+			continue
+		}
+		if err := id.setWhole(c.id, f.size, f.head, whole); err != nil {
+			return 0, false, err
+		}
+	}
+	err = id.db.QueryRow(`SELECT id FROM content WHERE size = ? AND head = ? AND whole = ?`, f.size, f.head, f.whole).Scan(&content)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return content, false, err
+	}
+	// None of a content's files can be read. A file that was moved keeps its
+	// date, so a missing entry with this file's date is taken to be this
+	// file; anything else stays apart.
+	for _, c := range unread {
+		if moved, err := id.goneWithDate(c, f); err != nil {
+			return 0, false, err
+		} else if moved {
+			return c, false, nil
+		}
+	}
+	content, err = id.insert(f.size, f.head, f.whole)
+	return content, true, err
+}
+
+func (id *identifier) unnumbered(f *seenFile) ([]string, error) {
+	rows, err := id.db.Query(`SELECT path FROM media WHERE content_id IS NULL AND hash IS NOT NULL AND hash = ? AND size = ? AND path <> ?`,
+		f.head, f.size, f.path)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var paths []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		if identifiable(p) {
+			paths = append(paths, p)
+		}
+	}
+	return paths, rows.Err()
+}
+
+func (id *identifier) insert(size int64, head, whole string) (int64, error) {
+	res, err := id.db.Exec(`INSERT INTO content (size, head, whole) VALUES (?, ?, ?)`, size, head, whole)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+// setWhole stores a content's whole-file hash. If that turns out to be
+// another content's, the two were one all along (they were told apart while
+// one of them couldn't be read) and become one.
+func (id *identifier) setWhole(content, size int64, head, whole string) error {
+	var same int64
+	err := id.db.QueryRow(`SELECT id FROM content WHERE size = ? AND head = ? AND whole = ? AND id <> ?`, size, head, whole, content).Scan(&same)
+	if errors.Is(err, sql.ErrNoRows) {
+		_, err = id.db.Exec(`UPDATE content SET whole = ? WHERE id = ?`, whole, content)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := id.db.Exec(`UPDATE media SET content_id = ? WHERE content_id = ?`, same, content); err != nil {
+		return err
+	}
+	_, err = id.db.Exec(`DELETE FROM content WHERE id = ?`, content)
+	return err
+}
+
+func (id *identifier) goneWithDate(content int64, f *seenFile) (bool, error) {
+	rows, err := id.db.Query(`SELECT path FROM media WHERE content_id = ? AND content_id IS NOT NULL AND seen_mtime = ? AND path <> ?`, content, f.mtimeMs, f.path)
+	if err != nil {
+		return false, err
+	}
+	var paths []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			rows.Close()
+			return false, err
+		}
+		paths = append(paths, p)
+	}
+	if err := rows.Close(); err != nil {
+		return false, err
+	}
+	for _, p := range paths {
+		if media.PathGone(p) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// clearDerived removes what was worked out from a file's bytes: Suggested
+// tags, the fingerprint, the dimensions, and the faces with the mark that
+// they were looked for. What a person wrote stays, and so do the faces of an
+// entry where somebody named one: a new scan would replace them all.
+func clearDerived(db *sql.DB, path string) error {
+	if err := removeSuggestedTagsForFile(db, path); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`DELETE FROM media_embedding WHERE media_path = ?`, path); err != nil {
+		return err
+	}
+	IndexDelete(path)
+	if _, err := db.Exec(`UPDATE media SET width = NULL, height = NULL WHERE path = ?`, path); err != nil {
+		return err
+	}
+	var byHand int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM face WHERE media_path = ? AND assigned_by = 'user'`, path).Scan(&byHand); err != nil {
+		return err
+	}
+	if byHand > 0 {
+		return nil
+	}
+	// The People tags that say who the faces are go with them.
+	if _, err := db.Exec(`DELETE FROM media_tag_by_category WHERE media_path = ?1 AND category_label = ?2
+		AND tag_label IN (SELECT p.name FROM face f JOIN person p ON p.id = f.person_id WHERE f.media_path = ?1)`, path, media.PeopleCategory); err != nil {
+		return err
+	}
+	if err := media.DeleteFacesForMedia(db, path); err != nil {
+		return err
+	}
+	FaceIndexDeletePath(path)
+	return nil
+}

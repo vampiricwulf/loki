@@ -327,3 +327,55 @@ func TestOriginalSize(t *testing.T) {
 		t.Errorf("estimated %d, it takes %d", estimate, info.Size())
 	}
 }
+
+// Content numbers go with the library both ways.
+func TestContentNumbersSurviveRestoreAndConvert(t *testing.T) {
+	t.Run("a new library", func(t *testing.T) { contentNumbersSurvive(t, false) })
+	// A library from before content numbers has the columns added at the end
+	// of its media table, not where a new one has them.
+	t.Run("an older library", func(t *testing.T) { contentNumbersSurvive(t, true) })
+}
+
+func contentNumbersSurvive(t *testing.T, older bool) {
+	file := compactLibrary(t)
+	db := openFile(t, file)
+	if older {
+		for _, stmt := range []string{`DROP INDEX idx_media_content`, `DROP INDEX idx_media_seen_file`, `DROP INDEX idx_media_no_content`,
+			`ALTER TABLE media DROP COLUMN content_id`, `ALTER TABLE media DROP COLUMN seen_size`, `ALTER TABLE media DROP COLUMN seen_mtime`, `ALTER TABLE media DROP COLUMN seen_file`} {
+			exec(t, db, stmt)
+		}
+		if err := media.EnsureContentSchema(db); err != nil {
+			t.Fatal(err)
+		}
+		if last := rowsOf(t, db, `SELECT name FROM pragma_table_info('media') ORDER BY cid DESC LIMIT 1`); !strings.Contains(last, "seen_file") {
+			t.Fatalf("the columns are not at the end: last is %s", last)
+		}
+	}
+	exec(t, db, `INSERT INTO content (size, head, whole) VALUES (5, 'h', ''), (9000000, 'g', 'w')`)
+	exec(t, db, `UPDATE media SET content_id = 2, seen_size = 9000000, seen_mtime = 7, seen_file = 'a:b' WHERE id = (SELECT MIN(id) FROM media)`)
+	const numbers = `SELECT m.path, m.content_id, m.seen_size, m.seen_mtime, m.seen_file, c.size, c.head, c.whole FROM media m JOIN content c ON c.id = m.content_id
+		UNION ALL SELECT 'contents', COUNT(*), 0, 0, '', 0, '', '' FROM content`
+	want := rowsOf(t, db, numbers)
+	db.Close()
+	if !strings.Contains(want, "9000000") {
+		t.Fatalf("nothing to compare: %s", want)
+	}
+	if err := restore(t, file); err != nil {
+		t.Fatal(err)
+	}
+	db = openFile(t, file)
+	if got := rowsOf(t, db, numbers); got != want {
+		t.Errorf("after restoring\n%s\nwant\n%s", got, want)
+	}
+	db.Close()
+	if err := os.Remove(file + ".compact"); err != nil {
+		t.Fatal(err)
+	}
+	if err := convert(t, file); err != nil {
+		t.Fatal(err)
+	}
+	db = openFile(t, file)
+	if got := rowsOf(t, db, numbers); got != want {
+		t.Errorf("after converting again\n%s\nwant\n%s", got, want)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync/atomic"
 
 	"github.com/stevecastle/shrike/fileid"
 	"github.com/stevecastle/shrike/media"
@@ -54,6 +55,7 @@ func registerBuiltinItemOps() {
 	RegisterItemOp(ItemOp{
 		ID:          "hash",
 		Name:        "Hash + Size",
+		Options:     hashOptions,
 		Concurrency: func() int { return 4 },
 		Prepare:     prepareHashOp,
 	})
@@ -140,15 +142,84 @@ func prepareTranscribeOp(run *ItemRun) (*ItemProcessor, error) {
 	}, nil
 }
 
-func prepareHashOp(run *ItemRun) (*ItemProcessor, error) {
-	const maxBytes = 3 * 1024 * 1024
-	db := run.Queue.Db
+// modelOps are the steps whose results describe a file's bytes and take a
+// model to work out again.
+var modelOps = map[string]bool{"autotag": true, "faces": true, "embed": true}
 
+var hashOptions = []TaskOption{
+	{Name: "redo-changed", Label: "Redo results for files that changed", Type: "bool",
+		Description: "A file that was changed after it was processed has tags, faces and a fingerprint of its old bytes. " +
+			"Ticked, and with Auto Tag, Faces or Embed in the same run, those are cleared and worked out again. " +
+			"Otherwise such files are counted in the log and left as they are."},
+}
+
+// prepareHashOp stores each file's hash and size and gives it its content
+// number (media/content.go), which is how the other steps know two entries
+// hold the same bytes.
+func prepareHashOp(run *ItemRun) (*ItemProcessor, error) {
+	const maxBytes = media.ContentHeadBytes
+	db := run.Queue.Db
+	ident := newIdentifier(db)
+
+	// What was changed is cleared only when a person asked for it and the run
+	// goes on to work it out again: never by the scheduler.
+	redo, _ := run.Opts["redo-changed"].(bool)
+	models := false
+	for _, id := range run.Ops {
+		models = models || modelOps[id]
+	}
+	policy := stalePolicy{redo: redo && models && !run.Background}
+
+	var counts [identStale + 1]atomic.Int64
+	plain := func(path string) bool { return ident == nil || !identifiable(path) }
 	return &ItemProcessor{
 		// The op writes hash AND size; a hash alone must not skip the item, or
 		// rows whose size was never populated (older S3 ingests) stay 0 forever.
-		SkipExisting: func(path string) (bool, error) { return hasExistingHashAndSize(db, path) },
+		SkipExisting: func(path string) (bool, error) {
+			has, err := hasExistingHashAndSize(db, path)
+			// A background run never reads through a library that was hashed
+			// before content numbers just to give them out.
+			if err != nil || !has || plain(path) || run.Background {
+				return has, err
+			}
+			var numbered bool
+			err = db.QueryRow(`SELECT content_id IS NOT NULL FROM media WHERE path = ?`, path).Scan(&numbered)
+			return numbered, err
+		},
 		Process: func(ctx context.Context, path, localPath string) (*ItemCommit, error) {
+			if !plain(path) {
+				// An entry that has its hash and no number was skipped before
+				// content numbers, whether or not its file could be read. One
+				// that is there and can't be read now, such as a file another
+				// program holds, still is, and gets its number in a later
+				// run. Only a run asked to do it over calls that a failure.
+				unread := func(err error) (*ItemCommit, error) {
+					if ctx.Err() == nil && !run.Overwrite {
+						if has, herr := hasExistingHashAndSize(db, path); herr == nil && has {
+							return nil, nil
+						}
+					}
+					return nil, err
+				}
+				f, err := seeFile(path)
+				if err != nil {
+					return unread(fmt.Errorf("stat: %w", err))
+				}
+				if err := ident.prepare(ctx, f, run.Overwrite); err != nil {
+					return unread(err)
+				}
+				return &ItemCommit{
+					Commit: func() error {
+						outcome, err := ident.settle(ctx, f, run.Overwrite, policy)
+						if err != nil {
+							return err
+						}
+						counts[outcome].Add(1)
+						return nil
+					},
+					Detail: "hash generated",
+				}, nil
+			}
 			fi, err := os.Stat(localPath)
 			if err != nil {
 				return nil, fmt.Errorf("stat: %w", err)
@@ -175,6 +246,36 @@ func prepareHashOp(run *ItemRun) (*ItemProcessor, error) {
 				},
 				Detail: "hash generated",
 			}, nil
+		},
+		Finalize: func() error {
+			if ident == nil {
+				return nil
+			}
+			// The entries numbered along the way are part of what the run did.
+			// One of those that was left as changed is not counted here: the
+			// run comes to it as a file of its own.
+			n := func(o identifyOutcome) int64 {
+				if o == identFresh || o == identCopy || o == identLinked {
+					return counts[o].Load() + ident.olderGiven(o)
+				}
+				return counts[o].Load()
+			}
+			if n(identFresh)+n(identCopy)+n(identLinked)+n(identChanged)+n(identStale) == 0 {
+				return nil
+			}
+			say := func(format string, a ...any) { run.Queue.PushJobStdout(run.Job.ID, fmt.Sprintf(format, a...)) }
+			say("Contents: %d new, %d a copy of another entry, %d another name of a linked file, %d changed and cleared to be worked out again",
+				n(identFresh), n(identCopy), n(identLinked), n(identChanged))
+			if n(identStale) > 0 {
+				say("%d have other bytes than the ones their tags, faces and fingerprint were made from. They were left as they are. "+
+					"To work them out again, run Hash with \"Redo results for files that changed\" ticked, together with Auto Tag, Faces or Embed.", n(identStale))
+			}
+			if swept, err := media.SweepContent(db); err != nil {
+				return err
+			} else if swept > 0 {
+				say("Removed %d content number(s) no entry has any more", swept)
+			}
+			return nil
 		},
 	}, nil
 }
