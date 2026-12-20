@@ -192,9 +192,14 @@ func prepareHashOp(run *ItemRun) (*ItemProcessor, error) {
 			if err != nil || !has || plain(path) || run.Background {
 				return has, err
 			}
-			var numbered bool
-			err = db.QueryRow(`SELECT content_id IS NOT NULL FROM media WHERE path = ?`, path).Scan(&numbered)
-			return numbered, err
+			// Nor to read the large files to the end that a build left
+			// read by their start (media/content.go): those are done here
+			// too, each once.
+			var done bool
+			err = db.QueryRow(`SELECT m.content_id IS NOT NULL AND NOT EXISTS
+				(SELECT 1 FROM content c WHERE c.id = m.content_id AND c.size > ? AND c.whole = '')
+				FROM media m WHERE m.path = ?`, media.ContentHeadBytes, path).Scan(&done)
+			return done, err
 		},
 		Process: func(ctx context.Context, path, localPath string) (*ItemCommit, error) {
 			if !plain(path) {

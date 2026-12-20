@@ -208,6 +208,14 @@ func (e entryRow) asSeen(f *seenFile) bool {
 	return e.content != 0 && e.seenSize == f.size && e.seenMtime == f.mtimeMs
 }
 
+// done tells whether there is nothing to do for an entry: its file is as it
+// was seen, and if it is a large one, it was read to the end. The Hash step
+// passes the others on (prepareHashOp); Ingest only the files a folder lists
+// with another size or date.
+func (e entryRow) done(f *seenFile) bool {
+	return e.asSeen(f) && (f.size <= media.ContentHeadBytes || e.whole != "")
+}
+
 // knows tells whether f has the size and the start of the entry's content.
 // f.head must be read.
 func (e entryRow) knows(f *seenFile) bool {
@@ -266,7 +274,7 @@ func (id *identifier) prepare(ctx context.Context, f *seenFile, force bool) erro
 		return err
 	}
 	if !force {
-		if e.asSeen(f) {
+		if e.done(f) {
 			return nil
 		}
 		if e.content == 0 {
@@ -290,8 +298,15 @@ func (id *identifier) prepare(ctx context.Context, f *seenFile, force bool) erro
 			return err
 		}
 	}
-	if f.whole, err = readWhole(ctx, f.path); err != nil {
-		return fmt.Errorf("read: %w", err)
+	if e.asSeen(f) && f.fileID != "" {
+		// A run over a library from an older build meets the names of a
+		// linked file one after the other: they wait for one read.
+		f.whole, _ = id.wholeAt(ctx, f.path, wholeKey(f.fileID, f.size, f.mtimeMs))
+	}
+	if f.whole == "" {
+		if f.whole, err = readWhole(ctx, f.path); err != nil {
+			return fmt.Errorf("read: %w", err)
+		}
 	}
 	// So are the files of a content that starts the same and has no
 	// whole-file hash, for settle to give it one (stamp).
@@ -349,7 +364,7 @@ func (id *identifier) settleOne(ctx context.Context, f *seenFile, force bool, po
 		return 0, fmt.Errorf("%s is not in the library", f.path)
 	}
 	if !force {
-		if e.asSeen(f) {
+		if e.done(f) {
 			return identUnchanged, nil
 		}
 		if e.content == 0 {

@@ -733,7 +733,10 @@ func TestIngestHoldsALargeFileAgainstANameTheLinkJobReplaced(t *testing.T) {
 		func() error { return os.WriteFile(b, data, 0o644) },
 		func() error { return os.Remove(a) },
 		func() error { return os.Link(b, a) },
+		// Through each name: a folder lists a name with the date the file
+		// had when it was last written or dated through that name.
 		func() error { return os.Chtimes(b, old.ModTime(), old.ModTime()) },
+		func() error { return os.Chtimes(a, old.ModTime(), old.ModTime()) },
 	} {
 		if err := step(); err != nil {
 			t.Fatal(err)
