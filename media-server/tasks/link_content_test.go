@@ -593,3 +593,120 @@ func TestANewLargeCopyIsNotHeldAgainstAReadOfAnotherFile(t *testing.T) {
 		t.Errorf("n no longer holds its own bytes (%v)", err)
 	}
 }
+
+// The link job keeps the file with the most names and gives it the oldest
+// date of them all. A name it replaced that had that date looks as it did, by
+// size and date, and its entry still has the id of the file that was there.
+// It is a file of the content all the same, and what is written again at
+// another name is linked to it.
+func TestIngestLinksToANameTheLinkJobReplaced(t *testing.T) {
+	for name, size := range map[string]int{"small": 5000, "large": media.ContentHeadBytes + 4096} {
+		t.Run(name, func(t *testing.T) {
+			dir := needLinks(t)
+			db := mediatest.NewLibrary(t, true)
+			data := fileBytes(1, size)
+			a, b := linkedTwice(t, db, dir, data)
+			old, _ := os.Stat(a)
+			writtenAgain(t, b, data)
+			ingest(t, db, dir)
+			// The job: b's file stays, a becomes a name of it, with a's date.
+			if err := os.Remove(a); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Link(b, a); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(b, old.ModTime(), old.ModTime()); err != nil {
+				t.Fatal(err)
+			}
+			if log, _ := ingest(t, db, dir, "--link"); strings.Contains(log, "Linked") {
+				t.Fatalf("one file already:\n%s", log)
+			}
+
+			writtenAgain(t, b, data)
+			log, _ := ingest(t, db, dir, "--link")
+			if !sameFileOnDisk(t, a, b) || !strings.Contains(log, "Linked 1 file(s)") {
+				t.Fatalf("b is still a file of its own\n%s", log)
+			}
+			if ea, eb := entryOf(t, db, a), entryOf(t, db, b); ea.seenFileID == "" || ea.seenFileID != eb.seenFileID || ea.content != eb.content {
+				t.Errorf("a %+v, b %+v", ea, eb)
+			}
+			heads, wholes := countReads(t)
+			log, out := ingest(t, db, dir, "--link")
+			if heads.Load()+wholes.Load() != 0 || len(out) != 0 || strings.Contains(log, "Linked") {
+				t.Errorf("%d head and %d whole read(s), output %v on the next run\n%s", heads.Load(), wholes.Load(), out, log)
+			}
+		})
+	}
+}
+
+// Such a name is also a file the content's other files are held against.
+func TestIngestHoldsALargeFileAgainstANameTheLinkJobReplaced(t *testing.T) {
+	dir := needLinks(t)
+	db := mediatest.NewLibrary(t, true)
+	size := media.ContentHeadBytes + 4096
+	data := fileBytes(1, size)
+	a, b := linkedTwice(t, db, dir, data)
+	old, _ := os.Stat(a)
+	// b was written again, and the job made a a name of that file before
+	// Ingest saw any of it. Both look as they did, by size and date.
+	for _, step := range []func() error{
+		func() error { return os.Remove(b) },
+		func() error { return os.WriteFile(b, data, 0o644) },
+		func() error { return os.Remove(a) },
+		func() error { return os.Link(b, a) },
+		func() error { return os.Chtimes(b, old.ModTime(), old.ModTime()) },
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	was := entryOf(t, db, b)
+	other := fileBytes(1, size)
+	other[size-1]++
+	writtenAgain(t, b, other)
+
+	log, _ := ingest(t, db, dir, "--link")
+	if e := entryOf(t, db, b); e != was || !strings.Contains(log, "1 have other bytes") || sameFileOnDisk(t, a, b) {
+		t.Errorf("b %+v (was %+v), one file %v\n%s", e, was, sameFileOnDisk(t, a, b), log)
+	}
+}
+
+// Another file at the path of an entry, with the size and date the entry
+// saw, need not hold what the entry's file held: it is read first.
+func TestIngestDoesNotLinkToAnotherFileWithTheSameSizeAndDate(t *testing.T) {
+	dir := needLinks(t)
+	db := mediatest.NewLibrary(t, true)
+	a := write(t, filepath.Join(dir, "a.png"), fileBytes(1, 5000))
+	ingest(t, db, dir)
+	st, _ := os.Stat(a)
+	if err := os.Remove(a); err != nil {
+		t.Fatal(err)
+	}
+	// Kept open: the drive may give the new file the old one's id otherwise.
+	hold := write(t, filepath.Join(dir, "hold.txt"), []byte("x"))
+	write(t, a, fileBytes(7, 5000))
+	if err := os.Chtimes(a, st.ModTime(), st.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if entryOf(t, db, a).seenFileID == fileIDOf(t, a) {
+		t.Skipf("the new file got the old one's id (%s)", hold)
+	}
+	b := write(t, filepath.Join(dir, "b.png"), fileBytes(1, 5000))
+	log, _ := ingest(t, db, dir, "--link")
+	if sameFileOnDisk(t, a, b) || strings.Contains(log, "Linked") {
+		t.Errorf("linked to a file with other bytes\n%s", log)
+	}
+	if got, err := os.ReadFile(b); err != nil || len(got) != 5000 || got[0] != 1 {
+		t.Errorf("b no longer holds its own bytes (%v)", err)
+	}
+}
+
+func fileIDOf(t *testing.T, path string) string {
+	t.Helper()
+	info, err := fileid.Of(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fileIDString(info.ID)
+}

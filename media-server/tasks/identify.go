@@ -767,6 +767,11 @@ type otherFile struct{ path, key string }
 // there once for each, under one key. isName is whether one of those entries
 // names the very file of f: the file is the content's then, as far as that
 // entry knows.
+//
+// As it was seen is by size and date. The id may be another file's: the link
+// job makes a path a name of the file it keeps, and where that path had the
+// date the kept file is given, its entry looks as before and has the id of
+// the file that was there. That file is listed, under the id it has now.
 func (id *identifier) otherFiles(f *seenFile, content int64) (files []otherFile, isName bool, err error) {
 	rows, err := id.db.Query(`SELECT path, seen_mtime, COALESCE(seen_file, '') FROM media
 		WHERE content_id = ? AND content_id IS NOT NULL AND path <> ? AND seen_size = ? AND seen_mtime IS NOT NULL ORDER BY path`,
@@ -797,15 +802,17 @@ func (id *identifier) otherFiles(f *seenFile, content int64) (files []otherFile,
 		}
 		key := "path " + e.path
 		if e.fileID != "" {
-			// The id is the file's while the path still holds that file.
-			if info, err := fileid.Of(e.path); err != nil || fileIDString(info.ID) != e.fileID {
+			info, err := fileid.Of(e.path)
+			if err != nil {
 				continue
 			}
-			if e.fileID == f.fileID {
-				isName = true
+			now := fileIDString(info.ID)
+			if now == f.fileID {
+				// The entry knows this file only if it has its id.
+				isName = isName || now == e.fileID
 				continue
 			}
-			key = wholeKey(e.fileID, f.size, e.mtimeMs)
+			key = wholeKey(now, f.size, e.mtimeMs)
 		}
 		files = append(files, otherFile{e.path, key})
 	}
@@ -906,16 +913,19 @@ func (id *identifier) linkToCopy(ctx context.Context, f *seenFile) (linked bool,
 		return false, 0, err
 	}
 	large := f.size > media.ContentHeadBytes
-	asSeen := func(path string, size, mtimeMs int64, fileID string) (fileid.Info, bool) {
+	// fileAt is the file at a path that has the size and date it was seen with.
+	fileAt := func(path string, size, mtimeMs int64) (info fileid.Info, id string, ok bool) {
 		st, err := os.Lstat(path)
 		if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0o200 == 0 || st.Size() != size || st.ModTime().UnixMilli() != mtimeMs {
-			return fileid.Info{}, false
+			return fileid.Info{}, "", false
 		}
-		info, err := fileid.Of(path)
-		return info, err == nil && fileIDString(info.ID) == fileID
+		if info, err = fileid.Of(path); err != nil {
+			return fileid.Info{}, "", false
+		}
+		return info, fileIDString(info.ID), true
 	}
-	own, ok := asSeen(f.path, f.size, f.mtimeMs, f.fileID)
-	if !ok {
+	own, now, ok := fileAt(f.path, f.size, f.mtimeMs)
+	if !ok || now != f.fileID {
 		return false, 0, nil
 	}
 	rows, err := id.db.Query(`SELECT path, seen_mtime, seen_file FROM media
@@ -941,15 +951,21 @@ func (id *identifier) linkToCopy(ctx context.Context, f *seenFile) (linked bool,
 		return false, 0, err
 	}
 	for _, o := range others {
-		if o.fileID == f.fileID {
+		// The file that is there now, which is not the one the entry saw
+		// where the link job made the path a name of the file it kept (see
+		// otherFiles). What it holds is read before anything is linked to it.
+		_, now, ok := fileAt(o.path, f.size, o.mtimeMs)
+		if !ok {
+			continue
+		}
+		if now == f.fileID {
 			return false, 0, nil // a name of this file already
 		}
-		if v, _, _ := strings.Cut(o.fileID, ":"); v != volume {
+		if v, _, _ := strings.Cut(now, ":"); v != volume {
 			continue
 		}
-		if _, ok := asSeen(o.path, f.size, o.mtimeMs, o.fileID); !ok {
-			continue
-		}
+		other := now != o.fileID
+		o.fileID = now
 		if large {
 			if same, err := id.sameToTheEnd(ctx, f, o.path, wholeKey(o.fileID, f.size, o.mtimeMs), e.content); err != nil || !same {
 				if err != nil {
@@ -957,11 +973,17 @@ func (id *identifier) linkToCopy(ctx context.Context, f *seenFile) (linked bool,
 				}
 				continue
 			}
+		} else if other {
+			if head, err := readHead(o.path); err != nil || head != e.head {
+				continue
+			}
+		}
+		if large || other {
 			// Reading took a while.
-			if _, ok := asSeen(f.path, f.size, f.mtimeMs, f.fileID); !ok {
+			if _, now, ok := fileAt(f.path, f.size, f.mtimeMs); !ok || now != f.fileID {
 				return false, 0, nil
 			}
-			if _, ok := asSeen(o.path, f.size, o.mtimeMs, o.fileID); !ok {
+			if _, now, ok := fileAt(o.path, f.size, o.mtimeMs); !ok || now != o.fileID {
 				continue
 			}
 		}
@@ -970,6 +992,11 @@ func (id *identifier) linkToCopy(ctx context.Context, f *seenFile) (linked bool,
 				continue
 			}
 			return false, 0, nil // in use, or not allowed: it stays a copy
+		}
+		if other {
+			if _, err := id.db.Exec(`UPDATE media SET seen_file = ? WHERE path = ?`, o.fileID, o.path); err != nil {
+				return true, 0, err
+			}
 		}
 		mtimeMs := o.mtimeMs
 		if f.mtimeMs < o.mtimeMs && os.Chtimes(o.path, time.Time{}, time.UnixMilli(f.mtimeMs)) == nil {
