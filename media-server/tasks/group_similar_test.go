@@ -3,7 +3,9 @@ package tasks
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"math"
+	"math/rand"
 	"reflect"
 	"sort"
 	"strings"
@@ -242,6 +244,108 @@ func TestGroupSimilarIgnoresBrokenVectors(t *testing.T) {
 	sets, err := clusterSimilar(context.Background(), items, 0.98, func(int, int) {})
 	if err != nil || len(sets) != 0 {
 		t.Errorf("sets = %v, %v; want none", sets, err)
+	}
+}
+
+// libraryLike makes n scans that have most of their direction in common, as a
+// real library's do, and twins more that are each `score` similar to one of
+// the first: a.png's twin is a.twin.png.
+func libraryLike(n, twins int, common, score float64) []similarItem {
+	const dim = 64
+	rng := rand.New(rand.NewSource(5))
+	spread := func() []float64 {
+		v := make([]float64, dim)
+		var sum float64
+		for d := 1; d < dim; d++ {
+			v[d] = rng.NormFloat64()
+			sum += v[d] * v[d]
+		}
+		for d := range v {
+			v[d] /= math.Sqrt(sum)
+		}
+		return v
+	}
+	items := make([]similarItem, 0, n+twins)
+	for i := 0; i < n; i++ {
+		own := spread()
+		v := make([]float32, dim)
+		v[0] = float32(math.Sqrt(common))
+		for d := 1; d < dim; d++ {
+			v[d] = float32(math.Sqrt(1-common) * own[d])
+		}
+		items = append(items, similarItem{path: fmt.Sprintf("%05d.png", i), vec: unit(v)})
+	}
+	for i := 0; i < twins; i++ {
+		// Turned away from its first by acos(score), in a direction of its own.
+		first, turn := items[i].vec, spread()
+		var along float64
+		for d := range turn {
+			along += turn[d] * float64(first[d])
+		}
+		var sum float64
+		for d := range turn {
+			turn[d] -= along * float64(first[d])
+			sum += turn[d] * turn[d]
+		}
+		v := make([]float32, dim)
+		for d := range v {
+			v[d] = float32(score*float64(first[d]) + math.Sqrt(1-score*score)*turn[d]/math.Sqrt(sum))
+		}
+		items = append(items, similarItem{path: fmt.Sprintf("%05d.twin.png", i), vec: unit(v)})
+	}
+	sort.Slice(items, func(a, b int) bool { return items[a].path < items[b].path })
+	return items
+}
+
+// A library's scans share most of their direction, and the buckets that pick
+// what to compare are made after taking that part out. What is left of two
+// look-alikes is much less alike than their score says, so the number of
+// rounds has to come from that, or pairs are never compared at all.
+func TestGroupSimilarFindsPairsInALibraryWhoseScansAreMuchAlike(t *testing.T) {
+	const twins = 500
+	// The scans of one model have about this much in common.
+	items := libraryLike(6000, twins, 0.67, 0.965)
+	sets, err := clusterSimilar(context.Background(), items, duplicateThresholdScore(96), func(int, int) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	together := 0
+	for _, set := range sets {
+		in := map[string]bool{}
+		for _, p := range set {
+			in[p] = true
+		}
+		for _, p := range set {
+			if in[strings.TrimSuffix(p, ".png")+".twin.png"] {
+				together++
+			}
+		}
+	}
+	// The job aims at 999 in 1000.
+	if together < twins-2 {
+		t.Errorf("%d of %d pairs that are 96.5%% alike were grouped", together, twins)
+	}
+}
+
+// A large library at 94% needs more tables than the job pays for; larger
+// buckets get it there with fewer.
+func TestSimilarPlanGrowsBucketsToKeepTheTablesFew(t *testing.T) {
+	const n, common = 500000, 0.67
+	minScore := duplicateThresholdScore(94)
+	most, _, _ := lshParams(n, minScore)
+	bits, tables := similarPlan(n, minScore, common)
+	perTable := math.Pow(1-math.Acos(float64(similarRest(minScore, common)))/math.Pi, float64(bits))
+	found := 1 - math.Pow(1-perTable, float64(tables))
+	if bits >= most || tables > groupSimilarMaxTables || found < groupSimilarRecall {
+		t.Errorf("%d bits (of %d) and %d tables find %.4f of the pairs at the percentage", bits, most, tables, found)
+	}
+	// At 80% no number of tables is enough: the buckets stop growing.
+	if bits, tables := similarPlan(n, duplicateThresholdScore(80), common); bits != most-groupSimilarFewerBits || tables != groupSimilarMaxTables {
+		t.Errorf("at 80%%: %d bits and %d tables, want %d and %d", bits, tables, most-groupSimilarFewerBits, groupSimilarMaxTables)
+	}
+	// Scans with nothing in common hash as they score.
+	if got := similarRest(0.96, 0); got != 0.96 {
+		t.Errorf("rest of 0.96 with nothing in common = %v", got)
 	}
 }
 

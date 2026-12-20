@@ -22,8 +22,8 @@ import (
 // Grouping near-identical images, so that the viewer can show one library
 // item per picture. Unlike find-duplicates nothing here is up for review or
 // merging, and unlike it every run compares the whole library and starts
-// over: that takes seconds even for several hundred thousand images, and it
-// is what lets a new image join an old one that had no match before.
+// over: that takes a minute or two for several hundred thousand images, and
+// it is what lets a new image join an old one that had no match before.
 
 const (
 	groupSimilarDefault = 98.0
@@ -32,8 +32,12 @@ const (
 	groupSimilarLowest = 80.0
 	groupSimilarRecall = 0.999
 	// A group's members only have to resemble its first file, so a pair that
-	// hashing misses splits a group. Enough tables to make that rare.
-	groupSimilarMaxTables = 128
+	// hashing misses splits a group. Enough tables to make that rare: more
+	// of them cost less time than larger buckets do.
+	groupSimilarMaxTables = 192
+	// groupSimilarFewerBits is how far the buckets may grow, each bit less
+	// doubling them, to keep within that many tables.
+	groupSimilarFewerBits = 4
 	// Up to this many images every pair is compared. Hashing cuts up the
 	// space around the mean, and a few images give it too little to go by:
 	// two of them always land on opposite sides.
@@ -287,11 +291,7 @@ func clusterSimilar(ctx context.Context, items []similarItem, minScore float32, 
 			mean[d] += x / float32(n)
 		}
 	}
-	bits, _, _ := lshParams(n, minScore)
-	tables := similarTables(bits, minScore)
-	if n <= groupSimilarAllPairs {
-		bits, tables = 0, 1
-	}
+	bits, tables := similarPlan(n, minScore, dotf(mean, mean))
 	rng := rand.New(rand.NewSource(groupSimilarSeed))
 	group := make([]int, n) // 1-based; 0 = none
 	var centre []int        // centre[g-1] = the item group g formed around
@@ -360,12 +360,55 @@ func clusterSimilar(ctx context.Context, items []similarItem, minScore float32, 
 	return sets, nil
 }
 
-// similarTables is how many hash tables find a pair at exactly minScore with
-// probability groupSimilarRecall.
-func similarTables(bits int, minScore float32) int {
-	t := min(float64(minScore), 0.9999)
+// similarPlan sizes the hashing for n images of which `common` is what they
+// share: the squared length of their mean. Up to groupSimilarAllPairs images
+// there is one bucket, so every pair is compared.
+//
+// The hash is taken after the mean is subtracted, and a library's scans are
+// mostly mean: two files that score minScore are only about similarRest
+// alike in what is left, which is what decides how often they share a
+// bucket. That is the typical pair: one whose files lie nearer the mean than
+// most has less left, and is found less often than groupSimilarRecall. With
+// too many tables to pay for, buckets grow instead, down to
+// groupSimilarFewerBits fewer bits; past that no pair right at the
+// percentage is found that often.
+func similarPlan(n int, minScore, common float32) (bits, tables int) {
+	if n <= groupSimilarAllPairs {
+		return 0, 1
+	}
+	bits, _, _ = lshParams(n, minScore)
+	rest := similarRest(minScore, common)
+	for least := max(1, bits-groupSimilarFewerBits); ; bits-- {
+		tables = similarTables(bits, rest)
+		if tables <= groupSimilarMaxTables || bits <= least {
+			return bits, min(tables, groupSimilarMaxTables)
+		}
+	}
+}
+
+// similarRest is the score of two unit vectors `score` alike once a mean of
+// squared length `common` is taken from both, for vectors as near the mean
+// as the average one: each keeps 1-common of its length, and their product
+// loses common.
+func similarRest(score, common float32) float32 {
+	if !(common > 0) {
+		return score
+	}
+	if common >= 1 {
+		return 0
+	}
+	return max(0, (score-common)/(1-common))
+}
+
+// similarTables is how many hash tables find a pair whose hashed vectors are
+// `score` alike with probability groupSimilarRecall.
+func similarTables(bits int, score float32) int {
+	t := min(float64(score), 0.9999)
 	perTable := math.Pow(1-math.Acos(t)/math.Pi, float64(bits))
-	return max(1, min(groupSimilarMaxTables, int(math.Ceil(math.Log(1-groupSimilarRecall)/math.Log(1-perTable)))))
+	if perTable >= 1 {
+		return 1
+	}
+	return int(min(float64(math.MaxInt32), math.Ceil(math.Log(1-groupSimilarRecall)/math.Log(1-perTable))))
 }
 
 // SimilarImagesNear lists the images at least pct percent similar to path,
