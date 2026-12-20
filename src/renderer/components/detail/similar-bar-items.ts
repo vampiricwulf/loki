@@ -1,3 +1,5 @@
+import type { SimilarHideOption } from 'settings';
+import { lookAlikes, SimilarSets } from '../../similar-sets';
 import type { Item } from '../../state';
 
 /** The files similar to the open one, and which of them is on screen. */
@@ -52,6 +54,42 @@ export function withoutCopies(
       return !copy;
     })
     .slice(1);
+}
+
+/**
+ * The file of its set that `path` is hidden as a copy of, or as looking the
+ * same as when `hide` says matches go too. None for a file in no set.
+ */
+export function firstInSet(
+  sets: SimilarSets | null,
+  path: string,
+  hide: SimilarHideOption
+): string | undefined {
+  const at = sets?.byPath.get(path);
+  return at && sets?.sets[at.set][hide === 'matches' ? at.match : at.first];
+}
+
+/**
+ * What the bar of `opened` holds from the stored sets, `opened` left out:
+ * the files of its set and those stored as looking like it elsewhere,
+ * without the copies and matches that `hide` hides. The number on a list
+ * item is one more than these.
+ *
+ * With `among`, what it would hold of those files alone: a list item says
+ * how many of the bar's files its list has.
+ */
+export function storedSimilar(
+  sets: SimilarSets,
+  opened: string,
+  hide: SimilarHideOption,
+  among?: (path: string) => boolean
+): string[] {
+  const paths = lookAlikes(sets, opened).filter(
+    (p) => p !== opened && (!among || among(p))
+  );
+  return hide === 'off'
+    ? paths
+    : withoutCopies(opened, paths, [(p) => firstInSet(sets, p, hide)]);
 }
 
 export function showSimilar(

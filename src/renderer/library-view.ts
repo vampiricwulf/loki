@@ -1,6 +1,9 @@
 import path from 'path-browserify';
 import type { FilterOption, Settings, SortByOption } from 'settings';
-import type { SimilarView } from './components/detail/similar-bar-items';
+import {
+  SimilarView,
+  storedSimilar,
+} from './components/detail/similar-bar-items';
 import { hasSimilarity } from './components/controls/context-query';
 import filter from './filter';
 import { findPathIndex } from './library-cursor';
@@ -77,19 +80,69 @@ export function libraryView(context: ViewContext): Item[] {
   return collapsed(context)?.items ?? fullView(context);
 }
 
+// The numbers found so far. Every list item on screen asks for its own
+// whenever anything changes.
+const numbers = new WeakMap<object, Map<string, number>>();
+const numberOf = (of: object, key: string, count: () => number): number => {
+  let found = numbers.get(of);
+  if (!found) {
+    found = new Map();
+    numbers.set(of, found);
+  }
+  let number = found.get(key);
+  if (number === undefined) {
+    number = count();
+    found.set(key, number);
+  }
+  return number;
+};
+
 /**
- * How many listed files `item` stands for, itself included: as many as the
- * side bar shows, so without the copies and matches that are hidden.
+ * The number on `item`: the files its side bar holds from the stored sets,
+ * itself among them, so without the copies and matches that are hidden.
+ *
+ * A search can find only some of them. The others count too: the bar shows
+ * them all the same, and a number of the files found alone would disagree
+ * with it. `similarFound` is that number. What the bar's own lookup adds is
+ * not known here.
  */
 export function similarCount(context: ViewContext, item: Item): number {
-  if (item.timeStamp) return 1;
+  const sets = context.similarSets;
+  if (item.timeStamp || !sets || !groupsSimilar(context)) return 1;
+  const hide = context.settings.similarHide ?? 'off';
+  return numberOf(
+    sets,
+    `${hide} ${item.path}`,
+    () => storedSimilar(sets, item.path, hide).length + 1
+  );
+}
+
+/** How many of the files `similarCount` counts are in the list. */
+export function similarFound(context: ViewContext, item: Item): number {
+  const sets = context.similarSets;
   const view = collapsed(context);
-  const counts = {
-    matches: view?.unmatched,
-    copies: view?.distinct,
-    off: view?.counts,
-  }[context.settings.similarHide ?? 'off'];
-  return counts?.get(item.path) ?? 1;
+  if (item.timeStamp || !sets || !view) return 1;
+  const hide = context.settings.similarHide ?? 'off';
+  const { found } = view;
+  return numberOf(
+    view,
+    `${hide} ${item.path}`,
+    () => storedSimilar(sets, item.path, hide, (p) => found.has(p)).length + 1
+  );
+}
+
+/** The number as a list item shows it: "14", or "4/14" in a list with 4 of them. */
+export function similarLabel(
+  all: number,
+  found: number
+): { text: string; title: string } {
+  const title = `${all} similar files`;
+  return found < all
+    ? {
+        text: `${found}/${all}`,
+        title: `${title}, ${found} of them in this list`,
+      }
+    : { text: `${all}`, title };
 }
 
 /** "40 items (312 files)", or "40 items" when none of them hides a file. */

@@ -1,5 +1,6 @@
 import { act, fireEvent, render } from '@testing-library/react';
 import { indexSimilarSets } from '../renderer/similar-sets';
+import { storedSimilar } from '../renderer/components/detail/similar-bar-items';
 
 const mockSend = jest.fn();
 const mockContext: any = {};
@@ -159,6 +160,10 @@ test('files that look the same are left out too when matches are hidden', async 
   mockContext.settings = { ...mockContext.settings, similarHide: 'copies' };
   const { rerender } = render(<SimilarBar opened="b.png" />);
   expect(filesSent()).toEqual([['b-small.png', 'd.png', 'd-resaved.jpg']]);
+  // The number on the list item counts these, so both go by one rule.
+  expect(storedSimilar(mockContext.similarSets, 'b.png', 'copies')).toEqual(
+    filesSent()[0]
+  );
   await wait(1000);
   expect(filesSent().pop()).toEqual([
     'new.png',
@@ -171,6 +176,9 @@ test('files that look the same are left out too when matches are hidden', async 
   mockContext.settings = { ...mockContext.settings, similarHide: 'matches' };
   rerender(<SimilarBar opened="b.png" />);
   expect(filesSent().pop()).toEqual(['d.png']);
+  expect(storedSimilar(mockContext.similarSets, 'b.png', 'matches')).toEqual([
+    'd.png',
+  ]);
   await wait(1000);
   expect(filesSent().pop()).toEqual(['new.png', 'd.png']);
 });

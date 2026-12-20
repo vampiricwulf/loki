@@ -6,7 +6,7 @@ import { mediaServerBase } from '../../platform';
 import { lookAlikes } from '../../similar-sets';
 import { Image } from '../media-viewers/image';
 import { Video } from '../media-viewers/video';
-import { barWindow, withoutCopies } from './similar-bar-items';
+import { barWindow, firstInSet, withoutCopies } from './similar-bar-items';
 import './similar-bar.css';
 
 // Moving through the library passes files faster than a lookup answers: only
@@ -84,17 +84,13 @@ export default function SimilarBar({ opened, covered = false }: Props) {
       libraryService.send('SIMILAR_CLOSE');
       return undefined;
     }
-    const inSet = (path: string) => {
-      const at = sets?.byPath.get(path);
-      return at && sets?.sets[at.set][hide === 'matches' ? at.match : at.first];
-    };
     const show = (paths: string[], near?: Map<string, string>) =>
       libraryService.send('SIMILAR_FILES', {
         opened,
         paths:
           hide === 'matches' || hide === 'copies'
             ? withoutCopies(opened, paths, [
-                inSet,
+                (p) => firstInSet(sets, p, hide),
                 (p) => near && (p === opened ? p : near.get(p)),
               ])
             : paths,

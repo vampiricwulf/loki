@@ -1,6 +1,15 @@
-import { withoutCopies } from '../renderer/components/detail/similar-bar-items';
-import { libraryView, similarCount } from '../renderer/library-view';
-import { collapseSimilar, indexSimilarSets } from '../renderer/similar-sets';
+import {
+  storedSimilar,
+  withoutCopies,
+} from '../renderer/components/detail/similar-bar-items';
+import {
+  libraryView,
+  similarCount,
+  similarFound,
+  similarLabel,
+} from '../renderer/library-view';
+import { indexSimilarSets } from '../renderer/similar-sets';
+import type { SimilarHideOption } from '../settings';
 
 const item = (path: string) => ({ path, mtimeMs: 0 });
 const raw = {
@@ -83,13 +92,73 @@ test('files that look the same count once when matches are hidden', () => {
   ).toBe(4);
 });
 
-test('only listed files count', () => {
-  const { counts, distinct } = collapseSimilar(
-    ['a2', 'b', 'b2'].map(item),
-    sets
-  );
-  expect([...counts]).toEqual([['a2', 3]]);
-  expect([...distinct]).toEqual([['a2', 2]]);
+// A search finds some files of a set. The side bar of the item shows the
+// others as well: the number says how many the bar holds, and how many of
+// them the search found.
+describe('a search that finds some of the files', () => {
+  const context = (found: string[], similarHide: SimilarHideOption): any => ({
+    libraryLoadId: `search ${found}`,
+    textFilter: '',
+    library: found.map(item),
+    settledQuery: { predicates: [] },
+    similarSets: sets,
+    settings: {
+      filters: 'all',
+      sortBy: 'name',
+      groupSimilar: true,
+      similarHide,
+    },
+  });
+
+  test('an item counts what its side bar holds, found by the search or not', () => {
+    const c = (hide: SimilarHideOption) => context(['a2', 'b', 'b2'], hide);
+    expect(libraryView(c('off')).map((i) => i.path)).toEqual(['a2']);
+    (['off', 'copies', 'matches'] as const).forEach((hide) => {
+      const bar = storedSimilar(sets, 'a2', hide);
+      expect(similarCount(c(hide), item('a2'))).toBe(bar.length + 1);
+    });
+    expect(storedSimilar(sets, 'a2', 'off')).toEqual(['a', 'b', 'b2']);
+    expect(storedSimilar(sets, 'a2', 'copies')).toEqual(['b']);
+    // A file with no look-alikes has no number.
+    expect(similarCount(c('off'), item('z'))).toBe(1);
+    expect(storedSimilar(sets, 'z', 'matches')).toEqual([]);
+  });
+
+  test('and how many of them the search found', () => {
+    const c = (hide: SimilarHideOption) => context(['a2', 'b', 'b2'], hide);
+    expect(similarFound(c('off'), item('a2'))).toBe(3);
+    expect(similarFound(c('copies'), item('a2'))).toBe(2);
+    expect(similarLabel(4, 3)).toEqual({
+      text: '3/4',
+      title: '4 similar files, 3 of them in this list',
+    });
+    // b2 was found and b, which the bar shows for the two, was not.
+    const one = context(['a2', 'b2'], 'copies');
+    expect(similarCount(one, item('a2'))).toBe(2);
+    expect(similarFound(one, item('a2'))).toBe(2);
+    // The only file of its set that was found: the others are in its bar.
+    const alone = context(['b2', 'c'], 'off');
+    expect(libraryView(alone).map((i) => i.path)).toEqual(['b2', 'c']);
+    expect(similarCount(alone, item('b2'))).toBe(4);
+    expect(similarFound(alone, item('b2'))).toBe(1);
+    expect(similarLabel(4, 1).text).toBe('1/4');
+  });
+
+  test('one number when the list has them all', () => {
+    const whole = context(['a', 'a2', 'b', 'b2', 'c', 'c2'], 'off');
+    expect(similarCount(whole, item('a'))).toBe(4);
+    expect(similarFound(whole, item('a'))).toBe(4);
+    expect(similarLabel(4, 4)).toEqual({ text: '4', title: '4 similar files' });
+    // A mark inside a file is no item of look-alikes.
+    const mark = { ...item('a'), timeStamp: 3 };
+    expect(similarFound(whole, mark)).toBe(1);
+    // Nothing is grouped in this order: every file is listed.
+    const battle = {
+      ...whole,
+      settings: { ...whole.settings, sortBy: 'battle' },
+    };
+    expect(similarFound(battle, item('a'))).toBe(1);
+  });
 });
 
 describe('withoutCopies', () => {

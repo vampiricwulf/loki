@@ -145,14 +145,10 @@ export function lookAlikes(sets: SimilarSets, path: string): string[] {
 
 export type Collapsed = {
   items: Item[];
-  /** path -> how many files its item stands for; only those with two or more. */
-  counts: Map<string, number>;
-  /** The same with files that are exact copies counted once. */
-  distinct: Map<string, number>;
-  /** The same with copies and files that look the same counted once. */
-  unmatched: Map<string, number>;
   /** The path of each file that isn't listed -> that of the item it is behind. */
   behind: Map<string, string>;
+  /** The files of the list that are in a set or look like another. */
+  found: Map<string, Item>;
 };
 
 /**
@@ -208,7 +204,7 @@ export function collapseSimilar(list: Item[], sets: SimilarSets): Collapsed {
       const at = sets.byPath.get(path);
       const own = at && front.get(at.set);
       // Behind the item of its own set, if that is a better file: either
-      // would do, and the number on a set's item stays the set's.
+      // would do, and its own set is where one looks for it.
       if (at && own && own.place < at.rank) {
         behind.set(path, own.path);
         return;
@@ -233,40 +229,13 @@ export function collapseSimilar(list: Item[], sets: SimilarSets): Collapsed {
     const best = free.reduce((a, b) => (b.place < a.place ? b : a));
     free.forEach((f) => f !== best && behind.set(f.path, best.path));
   });
-  const counts = new Map<string, number>();
-  const distinct = new Map<string, number>();
-  const unmatched = new Map<string, number>();
-  if (behind.size === 0)
-    return { items: list, counts, distinct, unmatched, behind };
-  // A file of a set is a copy of, or looks the same as, files of that set
-  // only: a number for each of those, and one of its own for any other file.
-  const SETS = 2 ** 21;
-  const keys = (path: string, into: [Set<number>, Set<number>]) => {
-    const at = sets.byPath.get(path);
-    const own = -1 - (links?.at.get(path) ?? 0);
-    into[0].add(at ? at.set * SETS + at.first : own);
-    into[1].add(at ? at.set * SETS + at.match : own);
-  };
-  const files = new Map<string, [Set<number>, Set<number>]>();
-  behind.forEach((keeper, path) => {
-    let of = files.get(keeper);
-    if (!of) {
-      of = [new Set(), new Set()];
-      files.set(keeper, of);
-      keys(keeper, of);
-    }
-    keys(path, of);
-    counts.set(keeper, (counts.get(keeper) ?? 1) + 1);
-  });
-  files.forEach(([firsts, matches], keeper) => {
-    if (firsts.size > 1) distinct.set(keeper, firsts.size);
-    if (matches.size > 1) unmatched.set(keeper, matches.size);
-  });
+  if (behind.size === 0) return { items: list, behind, found: listed };
+  const fronts = new Set(behind.values());
   const items = list.filter(
     (item) =>
       item.timeStamp ||
       (!behind.has(item.path) &&
-        (!counts.has(item.path) || listed.get(item.path) === item))
+        (!fronts.has(item.path) || listed.get(item.path) === item))
   );
-  return { items, counts, distinct, unmatched, behind };
+  return { items, behind, found: listed };
 }
