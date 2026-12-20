@@ -1,5 +1,5 @@
 import path from 'path-browserify';
-import type { FilterOption, SortByOption } from 'settings';
+import type { FilterOption, Settings, SortByOption } from 'settings';
 import type { SimilarView } from './components/detail/similar-bar-items';
 import { hasSimilarity } from './components/controls/context-query';
 import filter from './filter';
@@ -20,7 +20,7 @@ export type ViewContext = {
     filters: FilterOption;
     sortBy: SortByOption;
     groupSimilar?: boolean;
-    similarHideCopies?: boolean;
+    similarHide?: Settings['similarHide'];
   };
   /** The search the library came from. */
   settledQuery?: Query;
@@ -79,14 +79,16 @@ export function libraryView(context: ViewContext): Item[] {
 
 /**
  * How many listed files `item` stands for, itself included: as many as the
- * side bar shows, so without exact copies if those are hidden.
+ * side bar shows, so without the copies and matches that are hidden.
  */
 export function similarCount(context: ViewContext, item: Item): number {
   if (item.timeStamp) return 1;
   const view = collapsed(context);
-  const counts = context.settings.similarHideCopies
-    ? view?.distinct
-    : view?.counts;
+  const counts = {
+    matches: view?.unmatched,
+    copies: view?.distinct,
+    off: view?.counts,
+  }[context.settings.similarHide ?? 'off'];
   return counts?.get(item.path) ?? 1;
 }
 

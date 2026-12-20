@@ -85,7 +85,7 @@ test('the stored set is there at once, the lookup adds to it once the user rests
 });
 
 test('exact copies are left out, unless the setting is off', async () => {
-  mockContext.settings = { ...mockContext.settings, similarHideCopies: true };
+  mockContext.settings = { ...mockContext.settings, similarHide: 'copies' };
   mockContext.similarSets = indexSimilarSets({
     runAt: 1,
     threshold: 98,
@@ -109,9 +109,50 @@ test('exact copies are left out, unless the setting is off', async () => {
   expect(filesSent()).toEqual([['d.png']]);
   await wait(1000);
   expect(filesSent().pop()).toEqual(['new.png', 'd.png']);
-  mockContext.settings = { ...mockContext.settings, similarHideCopies: false };
+  mockContext.settings = { ...mockContext.settings, similarHide: 'off' };
   rerender(<SimilarBar opened="b.png" />);
   expect(filesSent().pop()).toHaveLength(4);
+});
+
+test('files that look the same are left out too when matches are hidden', async () => {
+  mockContext.similarSets = indexSimilarSets({
+    runAt: 1,
+    threshold: 98,
+    sets: [['b.png', 'b-small.png', 'd.png', 'd-resaved.jpg']],
+    copies: [[0, 1, 2, 3]],
+    matches: [[0, 0, 2, 2]],
+  });
+  fetchMock.mockImplementation(() =>
+    Promise.resolve({
+      ok: true,
+      json: () =>
+        Promise.resolve({
+          items: [
+            { path: 'new.png' },
+            { path: 'new-resaved.jpg', matchOf: 'new.png' },
+            { path: 'same.png', matchOf: 'b.png' },
+            { path: 'copy.png', copyOf: 'new.png', matchOf: 'new.png' },
+          ],
+        }),
+    })
+  );
+  mockContext.settings = { ...mockContext.settings, similarHide: 'copies' };
+  const { rerender } = render(<SimilarBar opened="b.png" />);
+  expect(filesSent()).toEqual([['b-small.png', 'd.png', 'd-resaved.jpg']]);
+  await wait(1000);
+  expect(filesSent().pop()).toEqual([
+    'new.png',
+    'new-resaved.jpg',
+    'same.png',
+    'b-small.png',
+    'd.png',
+    'd-resaved.jpg',
+  ]);
+  mockContext.settings = { ...mockContext.settings, similarHide: 'matches' };
+  rerender(<SimilarBar opened="b.png" />);
+  expect(filesSent().pop()).toEqual(['d.png']);
+  await wait(1000);
+  expect(filesSent().pop()).toEqual(['new.png', 'd.png']);
 });
 
 test('moving on quickly asks nothing for the files passed', async () => {

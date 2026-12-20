@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -21,6 +22,9 @@ type SimilarRun struct {
 	Model     string
 	Threshold float64 // percent
 	Sets      [][]string
+	// Looks has a number for each path in Sets: files of a set with the same
+	// one look the same (SameLooks). Without it none do.
+	Looks [][]int
 	// Blanks are the vectors of images the scan saw nothing in.
 	Blanks [][]float32
 }
@@ -34,13 +38,19 @@ type SimilarSetsView struct {
 	// Copies has, for each path in Sets, the place in its set of the first
 	// file with the same contents: its own place if there is none before it.
 	Copies [][]int `json:"copies"`
+	// Matches has, for each path in Sets, the place in its set of the first
+	// file that looks the same and is censored as much: its own place if there
+	// is none before it. A copy whose scan is out of date isn't one of them, so
+	// a reader that hides matches hides the files of Copies too.
+	Matches [][]int `json:"matches"`
 }
 
 func initSimilarSchema(db *sql.DB) error {
 	for _, s := range []string{
 		`CREATE TABLE IF NOT EXISTS similar_member (
 			media_path TEXT PRIMARY KEY,
-			set_id     INTEGER NOT NULL
+			set_id     INTEGER NOT NULL,
+			look       INTEGER NOT NULL DEFAULT 0
 		)`,
 		`CREATE TABLE IF NOT EXISTS similar_state (
 			id        INTEGER PRIMARY KEY CHECK (id = 1),
@@ -57,6 +67,8 @@ func initSimilarSchema(db *sql.DB) error {
 			return fmt.Errorf("similar sets schema: %w", err)
 		}
 	}
+	// A table from before looks were recorded. 0 is "not known".
+	_, _ = db.Exec(`ALTER TABLE similar_member ADD COLUMN look INTEGER NOT NULL DEFAULT 0`)
 	return nil
 }
 
@@ -72,14 +84,18 @@ func ReplaceSimilarSets(ctx context.Context, db *sql.DB, run SimilarRun) error {
 			return err
 		}
 	}
-	member, err := tx.PrepareContext(ctx, `INSERT INTO similar_member (media_path, set_id) VALUES (?, ?)`)
+	member, err := tx.PrepareContext(ctx, `INSERT INTO similar_member (media_path, set_id, look) VALUES (?, ?, ?)`)
 	if err != nil {
 		return err
 	}
 	defer member.Close()
 	for i, set := range run.Sets {
-		for _, p := range set {
-			if _, err := member.ExecContext(ctx, p, i+1); err != nil {
+		for at, p := range set {
+			look := 0
+			if i < len(run.Looks) && at < len(run.Looks[i]) {
+				look = run.Looks[i][at]
+			}
+			if _, err := member.ExecContext(ctx, p, i+1, look); err != nil {
 				return err
 			}
 		}
@@ -150,13 +166,16 @@ const censorLevelSQL = `SELECT media_path, CASE
 	    'light censor', 'pointless censoring', 'transparent censoring',
 	    'bar censor', 'mosaic censoring', 'blur censor',
 	    'blank censor', 'heart censor', 'novelty censor', 'character censor',
-	    'identity censor', 'censored nipples'))
+	    'identity censor', 'censored nipples')` + censorLevelGroup
+
+// censorLevelGroup ends censorLevelSQL; a filter on the files goes before it.
+const censorLevelGroup = `)
 	GROUP BY media_path`
 
 // similarSetsSQL ranks each set: least censored, then most pixels, then the larger file, then the
 // shorter path. The join drops files the desktop app removed, which knows
 // nothing of this table. src/main/similar-sets.ts holds the same query.
-const similarSetsSQL = `SELECT s.set_id, s.media_path, COALESCE(m.hash, ''), COALESCE(m.size, 0)
+const similarSetsSQL = `SELECT s.set_id, s.media_path, COALESCE(m.hash, ''), COALESCE(m.size, 0), s.look, COALESCE(c.level, 0)
 	FROM similar_member s JOIN media m ON m.path = s.media_path
 	LEFT JOIN (` + censorLevelSQL + `) c ON c.media_path = s.media_path
 	ORDER BY s.set_id, COALESCE(c.level, 0), COALESCE(m.width, 0) * COALESCE(m.height, 0) DESC,
@@ -164,7 +183,7 @@ const similarSetsSQL = `SELECT s.set_id, s.media_path, COALESCE(m.hash, ''), COA
 
 // SimilarSets returns every set that still has two files or more.
 func SimilarSets(ctx context.Context, db *sql.DB) (SimilarSetsView, error) {
-	view := SimilarSetsView{Sets: [][]string{}, Copies: [][]int{}}
+	view := SimilarSetsView{Sets: [][]string{}, Copies: [][]int{}, Matches: [][]int{}}
 	err := db.QueryRowContext(ctx, `SELECT threshold, run_at FROM similar_state`).Scan(&view.Threshold, &view.RunAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return view, nil
@@ -178,22 +197,26 @@ func SimilarSets(ctx context.Context, db *sql.DB) (SimilarSetsView, error) {
 	}
 	defer rows.Close()
 	var set []string
-	var copies []int
+	var copies, matches []int
 	first := map[contents]int{}
+	firstLook := map[look]int{}
 	current := int64(-1)
 	flush := func() {
 		if len(set) > 1 {
 			view.Sets = append(view.Sets, set)
 			view.Copies = append(view.Copies, copies)
+			view.Matches = append(view.Matches, matches)
 		}
-		set, copies = nil, nil
+		set, copies, matches = nil, nil, nil
 		clear(first)
+		clear(firstLook)
 	}
 	for rows.Next() {
 		var id int64
 		var p string
 		var c contents
-		if err := rows.Scan(&id, &p, &c.hash, &c.size); err != nil {
+		var l look
+		if err := rows.Scan(&id, &p, &c.hash, &c.size, &l.number, &l.censored); err != nil {
 			return view, err
 		}
 		if id != current {
@@ -205,10 +228,117 @@ func SimilarSets(ctx context.Context, db *sql.DB) (SimilarSetsView, error) {
 			at = len(set)
 			first[c] = at
 		}
-		set, copies = append(set, p), append(copies, at)
+		like, seen := firstLook[l]
+		if !seen || l.number == 0 {
+			like = len(set)
+			firstLook[l] = like
+		}
+		set, copies, matches = append(set, p), append(copies, at), append(matches, like)
 	}
 	flush()
 	return view, rows.Err()
+}
+
+// look is what makes two files of a set a match: the same picture to the scan
+// (SameLooks), and the same censor level. At the scan's size a small mosaic
+// barely moves the score, and the less censored file must stay in view.
+type look struct {
+	number   int // 0 before a run recorded it: like no other
+	censored int
+}
+
+// SameLooks numbers files so that two with the same number look the same:
+// their scans are at least minScore alike, directly or through others. A file
+// without a scan is like no other, and neither is a GIF, whose scan is one
+// frame of an animation.
+func SameLooks(paths []string, vecs [][]float32, minScore float32) []int {
+	first := make([]int, len(paths))
+	for i := range first {
+		first[i] = i
+	}
+	root := func(i int) int {
+		for first[i] != i {
+			first[i] = first[first[i]]
+			i = first[i]
+		}
+		return i
+	}
+	still := func(i int) bool { return len(vecs[i]) > 0 && !strings.EqualFold(filepath.Ext(paths[i]), ".gif") }
+	for i := range paths {
+		if !still(i) {
+			continue
+		}
+		for j := 0; j < i; j++ {
+			if a, b := root(i), root(j); a != b && still(j) && embedvec.CosineSim(vecs[i], vecs[j]) >= minScore {
+				first[max(a, b)] = min(a, b)
+			}
+		}
+	}
+	looks := make([]int, len(paths))
+	for i := range paths {
+		looks[i] = root(i) + 1
+	}
+	return looks
+}
+
+// MatchOf gives, for each of paths that is a copy of one before it or looks
+// the same and is censored as much, the first such path. It is the live
+// counterpart of Copies and Matches read together.
+func MatchOf(ctx context.Context, db *sql.DB, model string, paths []string, minScore float32) (map[string]string, error) {
+	copyOf, err := CopyOf(ctx, db, paths)
+	if err != nil {
+		return nil, err
+	}
+	stored, err := GetEmbeddingsForPaths(db, model, paths)
+	if err != nil {
+		return nil, err
+	}
+	vecs := make([][]float32, len(paths))
+	args := make([]any, len(paths))
+	place := make(map[string]int, len(paths))
+	for i, p := range paths {
+		vecs[i], args[i], place[p] = stored[p], p, i
+	}
+	censored := map[string]int{}
+	rows, err := db.QueryContext(ctx, strings.Replace(censorLevelSQL, censorLevelGroup,
+		` AND media_path IN (`+strings.TrimSuffix(strings.Repeat("?,", len(paths)), ",")+`)`+censorLevelGroup, 1), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p string
+		var level int
+		if err := rows.Scan(&p, &level); err != nil {
+			return nil, err
+		}
+		censored[p] = level
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	first := make([]int, len(paths))
+	firstLook := map[look]int{}
+	for i, n := range SameLooks(paths, vecs, minScore) {
+		first[i] = i
+		l := look{number: n, censored: censored[paths[i]]}
+		if at, seen := firstLook[l]; seen {
+			first[i] = first[at]
+		} else {
+			firstLook[l] = i
+		}
+		// A copy joins what it is a copy of, whatever its own scan says.
+		if of, ok := copyOf[paths[i]]; ok {
+			first[i] = min(first[i], first[place[of]])
+		}
+	}
+	out := map[string]string{}
+	for i, p := range paths {
+		if first[i] != i {
+			out[p] = paths[first[i]]
+		}
+	}
+	return out, nil
 }
 
 // contents is what the library knows a file's contents by: the hash covers

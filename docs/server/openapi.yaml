@@ -13445,11 +13445,25 @@ paths:
                       type: array
                       items:
                         type: integer
+                  matches:
+                    type: array
+                    description: >-
+                      For each path in `sets`, the place in its set (from 0) of the first file that
+                      looks the same and is censored as much: its own place if there is none before it.
+                      Two files look the same when their scans score 99.95% or more, directly or through
+                      other files of the set, which is what shows as 100.0%. A GIF is like no other, and
+                      so is every file of a set stored before the job recorded this. A copy whose scan
+                      is out of date is not one of them: read `copies` as well.
+                    items:
+                      type: array
+                      items:
+                        type: integer
                 required:
                   - runAt
                   - threshold
                   - sets
                   - copies
+                  - matches
         '405':
           description: >-
             Method other than GET. The body is `{"error": "..."}` but is sent with `Content-Type: text/plain`.
@@ -13512,6 +13526,12 @@ paths:
                           description: >-
                             The first file with the same stored hash and size: the one asked about, or
                             an item before this one. Left out if there is none.
+                        matchOf:
+                          type: string
+                          description: >-
+                            The first file this one is a copy of, or that looks the same (a score of
+                            99.95% or more, directly or through other items) and is censored as much:
+                            the one asked about, or an item before this one. Left out if there is none.
                       required:
                         - path
                         - score

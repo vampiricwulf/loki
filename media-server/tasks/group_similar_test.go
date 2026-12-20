@@ -93,6 +93,31 @@ func TestGroupSimilarGroupsImagesAtTheThreshold(t *testing.T) {
 	}
 }
 
+// Within a set, the job records which files show as 100% alike.
+func TestGroupSimilarRecordsWhichFilesLookTheSame(t *testing.T) {
+	q := newFindDuplicatesQueue(t, map[string][]float32{
+		"a.png":         {1, 0, 0, 0},
+		"a-resaved.jpg": angled(0.9999, 1),
+		"a-edited.png":  angled(0.99, 2),
+	})
+	for p, width := range map[string]int{"a.png": 3, "a-resaved.jpg": 2, "a-edited.png": 1} {
+		if _, err := q.Db.Exec(`UPDATE media SET width = ?, height = 1 WHERE path = ?`, width, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runGroupSimilar(t, q)
+	view, err := media.SimilarSets(context.Background(), q.Db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := [][]string{{"a.png", "a-resaved.jpg", "a-edited.png"}}; !reflect.DeepEqual(view.Sets, want) {
+		t.Fatalf("sets = %v, want %v", view.Sets, want)
+	}
+	if want := [][]int{{0, 0, 2}}; !reflect.DeepEqual(view.Matches, want) {
+		t.Errorf("matches = %v, want %v", view.Matches, want)
+	}
+}
+
 // A new image can match an old one that matched nothing until now, or a file
 // already in a set.
 func TestGroupSimilarConnectsNewImagesWithOldOnes(t *testing.T) {

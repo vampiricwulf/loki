@@ -42,9 +42,9 @@ export default function SimilarBar({ opened, covered = false }: Props) {
     libraryService,
     (state) => state.context.settings.similarThreshold
   );
-  const hideCopies = useSelector(
+  const hide = useSelector(
     libraryService,
-    (state) => state.context.settings.similarHideCopies
+    (state) => state.context.settings.similarHide
   );
   const sets = useSelector(
     libraryService,
@@ -81,17 +81,18 @@ export default function SimilarBar({ opened, covered = false }: Props) {
     }
     const inSet = (path: string) => {
       const at = sets?.byPath.get(path);
-      return at && sets?.sets[at.set][at.first];
+      return at && sets?.sets[at.set][hide === 'matches' ? at.match : at.first];
     };
     const show = (paths: string[], near?: Map<string, string>) =>
       libraryService.send('SIMILAR_FILES', {
         opened,
-        paths: hideCopies
-          ? withoutCopies(opened, paths, [
-              inSet,
-              (p) => near && (p === opened ? p : near.get(p)),
-            ])
-          : paths,
+        paths:
+          hide === 'matches' || hide === 'copies'
+            ? withoutCopies(opened, paths, [
+                inSet,
+                (p) => near && (p === opened ? p : near.get(p)),
+              ])
+            : paths,
       });
     show(stored);
     if (!applies) return undefined;
@@ -110,12 +111,18 @@ export default function SimilarBar({ opened, covered = false }: Props) {
         );
         if (!res.ok) return;
         const { items } = (await res.json()) as {
-          items: { path: string; copyOf?: string }[];
+          items: { path: string; copyOf?: string; matchOf?: string }[];
         };
         if (controller.signal.aborted) return;
         const near = items.map((item) => item.path);
         const found = new Set(near);
-        const firsts = new Map(items.map((i) => [i.path, i.copyOf || i.path]));
+        // An older server names no matches; its copies are still hidden.
+        const firsts = new Map(
+          items.map((i) => [
+            i.path,
+            (hide === 'matches' && i.matchOf) || i.copyOf || i.path,
+          ])
+        );
         show([...near, ...stored.filter((p) => !found.has(p))], firsts);
       } catch {
         // No server, or the user moved on: the stored set stands.
@@ -130,7 +137,7 @@ export default function SimilarBar({ opened, covered = false }: Props) {
     opened,
     stored,
     sets,
-    hideCopies,
+    hide,
     threshold,
     authToken,
     visible,

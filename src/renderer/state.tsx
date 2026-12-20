@@ -8,6 +8,7 @@ import {
   FilterModeOption,
   Settings,
   clampVolume,
+  similarHideFrom,
 } from 'settings';
 import {
   invoke, send, on, store, appArgs, capabilities, isElectron, mediaServerBase,
@@ -849,6 +850,8 @@ const getInitialContext = (): LibraryState => {
     ['groupSimilar', true],
     ['similarBar', 'right'],
     ['similarThreshold', 98],
+    ['similarHide', null],
+    // Until 100% matches could be hidden too, this was the setting.
     ['similarHideCopies', true],
     ['incrementCursor', 'arrowright'],
     ['previousSimilar', 'arrowup'],
@@ -1015,7 +1018,10 @@ const getInitialContext = (): LibraryState => {
       groupSimilar: batched['groupSimilar'] as boolean,
       similarBar: batched['similarBar'] as Settings['similarBar'],
       similarThreshold: batched['similarThreshold'] as number,
-      similarHideCopies: batched['similarHideCopies'] as boolean,
+      similarHide: similarHideFrom(
+        batched['similarHide'],
+        batched['similarHideCopies']
+      ),
     },
     hotKeys: {
       incrementCursor: batched['incrementCursor'] as string,

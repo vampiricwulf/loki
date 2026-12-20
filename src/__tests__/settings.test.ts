@@ -219,3 +219,19 @@ describe('settings', () => {
     });
   });
 });
+
+describe('similarHideFrom', () => {
+  const { similarHideFrom } = jest.requireActual('../settings');
+
+  test('a stored choice stands', () => {
+    expect(similarHideFrom('copies', false)).toBe('copies');
+    expect(similarHideFrom('off', true)).toBe('off');
+  });
+
+  test('without one, the yes/no setting it replaced decides', () => {
+    expect(similarHideFrom(null, false)).toBe('off');
+    expect(similarHideFrom(null, true)).toBe('matches');
+    expect(similarHideFrom(undefined, undefined)).toBe('matches');
+    expect(similarHideFrom('something else', true)).toBe('matches');
+  });
+});

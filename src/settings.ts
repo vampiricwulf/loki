@@ -70,7 +70,7 @@ export type SettingKey =
   | 'groupSimilar'
   | 'similarBar'
   | 'similarThreshold'
-  | 'similarHideCopies';
+  | 'similarHide';
 
 export type LayoutModeOption = 'grid' | 'masonry';
 
@@ -115,7 +115,7 @@ export type Settings = {
   groupSimilar: boolean;
   similarBar: SimilarBarOption;
   similarThreshold: number;
-  similarHideCopies: boolean;
+  similarHide: SimilarHideOption;
 };
 
 export const SCALE_MODES = {
@@ -690,18 +690,37 @@ export const SIMILAR_THRESHOLD = {
 };
 
 // Leaves exact copies out of the bar and of the number on a library item.
-export const SIMILAR_HIDE_COPIES = {
-  title: 'Hide Exact Matches',
+// What the side bar and the number on an item leave out: files that are a
+// copy of one shown, and files that score 100% against one and so look the
+// same (another format, a smaller version).
+export type SimilarHideOption = 'matches' | 'copies' | 'off';
+
+/** The stored choice, or the one that stands for the yes/no setting it replaced. */
+export const similarHideFrom = (
+  stored: unknown,
+  hideCopies: unknown
+): SimilarHideOption => {
+  if (stored === 'matches' || stored === 'copies' || stored === 'off')
+    return stored;
+  return hideCopies === false ? 'off' : 'matches';
+};
+
+export const SIMILAR_HIDE = {
+  title: 'Hide Similar Images That Are',
   reload: false,
   display: 'general',
   options: {
-    yes: {
-      label: 'Yes',
-      value: true,
+    matches: {
+      label: 'Copies or 100% Matches',
+      value: 'matches',
     },
-    no: {
-      label: 'No',
-      value: false,
+    copies: {
+      label: 'Exact Copies',
+      value: 'copies',
+    },
+    off: {
+      label: 'Nothing',
+      value: 'off',
     },
   },
 };
@@ -864,5 +883,5 @@ export const SETTINGS: SettingsObject = {
   groupSimilar: GROUP_SIMILAR,
   similarBar: SIMILAR_BAR,
   similarThreshold: SIMILAR_THRESHOLD,
-  similarHideCopies: SIMILAR_HIDE_COPIES,
+  similarHide: SIMILAR_HIDE,
 };

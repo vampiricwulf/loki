@@ -118,16 +118,47 @@ func groupSimilar(ctx context.Context, j *jobqueue.Job, q *jobqueue.Queue, say f
 	if err != nil {
 		return err
 	}
+	run.Looks = looksInSets(run.Sets, items)
 	if err := media.ReplaceSimilarSets(ctx, q.Db, run); err != nil {
 		return err
 	}
-	files := 0
-	for _, s := range run.Sets {
+	files, same := 0, 0
+	for i, s := range run.Sets {
 		files += len(s)
+		for at, look := range run.Looks[i] {
+			if look != at+1 {
+				same++
+			}
+		}
 	}
-	say("Done: %d image(s) compared, %d of them in %d group(s)", len(items), files, len(run.Sets))
+	say("Done: %d image(s) compared, %d of them in %d group(s); %d look the same as another in their group", len(items), files, len(run.Sets), same)
 	stream.Broadcast(stream.Message{Type: "similar-sets-updated", Msg: "{}"})
 	return nil
+}
+
+// similarSameScore is the score from which two files show as 100% similar.
+func similarSameScore() float32 { return duplicateThresholdScore(100) }
+
+// looksInSets is media.SameLooks for each set.
+func looksInSets(sets [][]string, items []similarItem) [][]int {
+	vec := make(map[string][]float32, len(items))
+	for _, it := range items {
+		vec[it.path] = it.vec
+	}
+	looks := make([][]int, len(sets))
+	for i, set := range sets {
+		vecs := make([][]float32, len(set))
+		for at, p := range set {
+			vecs[at] = vec[p]
+		}
+		looks[i] = media.SameLooks(set, vecs, similarSameScore())
+	}
+	return looks
+}
+
+// SimilarMatchOf is media.MatchOf with the model and the score the job uses.
+func SimilarMatchOf(ctx context.Context, db *sql.DB, paths []string) (map[string]string, error) {
+	return media.MatchOf(ctx, db, ActiveEmbedModel().ID, paths, similarSameScore())
 }
 
 // loadSimilarItems reads the model's vectors of every image in the library,

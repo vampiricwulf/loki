@@ -18,9 +18,9 @@ beforeEach(async () => {
   );
 });
 
-const tables = async () => {
+const tables = async (look = ', look INTEGER NOT NULL DEFAULT 0') => {
   await db.run(
-    'CREATE TABLE similar_member (media_path TEXT PRIMARY KEY, set_id INTEGER)'
+    `CREATE TABLE similar_member (media_path TEXT PRIMARY KEY, set_id INTEGER${look})`
   );
   await db.run(
     'CREATE TABLE similar_state (id INTEGER PRIMARY KEY, model TEXT, threshold REAL, run_at INTEGER)'
@@ -37,7 +37,10 @@ const add = async (
       'INSERT INTO media (path, width, height, size) VALUES (?, ?, ?, ?)',
       [path, ...dims]
     );
-  await db.run('INSERT INTO similar_member VALUES (?, ?)', [path, set]);
+  await db.run(
+    'INSERT INTO similar_member (media_path, set_id) VALUES (?, ?)',
+    [path, set]
+  );
 };
 
 const load = async () => {
@@ -46,6 +49,7 @@ const load = async () => {
     ...answer,
     sets: JSON.parse(answer.sets),
     copies: JSON.parse(answer.copies),
+    matches: JSON.parse(answer.matches),
   };
 };
 
@@ -55,6 +59,7 @@ test('a library the job never ran on has no sets', async () => {
     threshold: 0,
     sets: [],
     copies: [],
+    matches: [],
   });
   await tables();
   expect(await load()).toEqual({
@@ -62,7 +67,60 @@ test('a library the job never ran on has no sets', async () => {
     threshold: 0,
     sets: [],
     copies: [],
+    matches: [],
   });
+});
+
+test('matches name the first file with the same look and censor level in the set', async () => {
+  await tables();
+  await db.run("INSERT INTO similar_state VALUES (1, 'm', 98, 1)");
+  // [path, set, width, look]; a look of 0 is from a run that recorded none.
+  const files: [string, number, number, number][] = [
+    ['big', 1, 90, 1],
+    ['resaved', 1, 80, 1],
+    ['other', 1, 70, 3],
+    ['old-run', 1, 60, 0],
+    ['old-run2', 1, 50, 0],
+    ['censored', 1, 85, 1],
+    ['censored-small', 1, 40, 1],
+    // The same number in another set is another look.
+    ['x', 2, 50, 1],
+    ['xx', 2, 40, 1],
+  ];
+  for (const [path, set, width, look] of files) {
+    await add(path, set, [width, 1, 1]); // eslint-disable-line no-await-in-loop
+    await db.run('UPDATE similar_member SET look = ? WHERE media_path = ?', [
+      look,
+      path,
+    ]); // eslint-disable-line no-await-in-loop
+  }
+  for (const path of ['censored', 'censored-small'])
+    await db.run('INSERT INTO media_tag_by_category VALUES (?, ?, ?)', [
+      path,
+      'mosaic censoring',
+      'Suggested',
+    ]); // eslint-disable-line no-await-in-loop
+  const { sets, matches } = await load();
+  const one = sets.findIndex((s: string[]) => s[0] === 'big');
+  expect(sets[one]).toEqual([
+    'big',
+    'resaved',
+    'other',
+    'old-run',
+    'old-run2',
+    'censored',
+    'censored-small',
+  ]);
+  expect(matches[one]).toEqual([0, 0, 2, 3, 4, 5, 5]);
+  expect(matches[1 - one]).toEqual([0, 0]);
+});
+
+test('a library whose sets were stored before looks has no matches', async () => {
+  await tables('');
+  await db.run("INSERT INTO similar_state VALUES (1, 'm', 98, 1)");
+  await add('a', 1, [20, 1, 1]);
+  await add('b', 1, [10, 1, 1]);
+  expect(await load()).toMatchObject({ sets: [['a', 'b']], matches: [[0, 1]] });
 });
 
 test('copies name the first file with the same hash and size in the set', async () => {
@@ -107,11 +165,12 @@ test('each set lists the most pixels first, then the bigger file, then the short
   await add('b-copy', 2, [20, 20, 5]);
   await add('b', 2, [20, 20, 5]);
   await add('b-heavy', 2, [20, 20, 6]);
-  const { sets, copies, ...rest } = await load();
+  const { sets, copies, matches, ...rest } = await load();
   expect(copies).toEqual([
     [0, 1, 2],
     [0, 1, 2],
   ]);
+  expect(matches).toEqual(copies);
   expect(rest).toEqual({ runAt: 1700000000, threshold: 98 });
   expect(sets).toHaveLength(2);
   expect(sets).toEqual(

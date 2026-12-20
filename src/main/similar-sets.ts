@@ -34,17 +34,25 @@ const CENSOR_LEVEL_SQL = `SELECT media_path, CASE
 // is whole at the set's last file.
 // `copies` goes with `sets`: the place in the set of the first file with the
 // same hash and size. A file that was never hashed is like no other.
-const SETS_SQL = `SELECT json_group_array(json(paths)) AS sets,
-  json_group_array(json(firsts)) AS copies
+// `matches` is the same for the first file with the same look, as the job
+// numbered it, and the same censor level; a look of 0 is like no other.
+// `look` is the column, or 0 for a table from before the job recorded it.
+const setsSQL = (look: string) => `SELECT json_group_array(json(paths)) AS sets,
+  json_group_array(json(firsts)) AS copies,
+  json_group_array(json(likes)) AS matches
 FROM (
   SELECT json_group_array(path) OVER running AS paths,
     json_group_array(first - 1) OVER running AS firsts,
+    json_group_array(first_like - 1) OVER running AS likes,
     place, files
   FROM (SELECT set_id, path, place, files,
     CASE WHEN hash <> '' AND size > 0
-      THEN MIN(place) OVER (PARTITION BY set_id, hash, size) ELSE place END AS first
+      THEN MIN(place) OVER (PARTITION BY set_id, hash, size) ELSE place END AS first,
+    CASE WHEN look <> 0
+      THEN MIN(place) OVER (PARTITION BY set_id, look, level) ELSE place END AS first_like
   FROM (
     SELECT s.set_id, s.media_path AS path, m.hash, m.size,
+      ${look} AS look, COALESCE(c.level, 0) AS level,
       ROW_NUMBER() OVER ranked AS place,
       COUNT(*) OVER (PARTITION BY s.set_id) AS files
     FROM similar_member s JOIN media m ON m.path = s.media_path
@@ -60,10 +68,16 @@ FROM (
 /**
  * The sets of near-identical images the media server's group-similar job
  * stored, or none: the job may never have run, and the tables may be missing.
- * `sets` and `copies` are JSON text.
+ * `sets`, `copies` and `matches` are JSON text.
  */
 export const loadSimilarSets = (db: Connection) => async () => {
-  const none = { runAt: 0, threshold: 0, sets: '[]', copies: '[]' };
+  const none = {
+    runAt: 0,
+    threshold: 0,
+    sets: '[]',
+    copies: '[]',
+    matches: '[]',
+  };
   const tables = await db.get(
     `SELECT COUNT(*) AS n FROM sqlite_master
      WHERE type = 'table' AND name IN ('similar_member', 'similar_state')`
@@ -73,11 +87,15 @@ export const loadSimilarSets = (db: Connection) => async () => {
     'SELECT run_at AS runAt, threshold FROM similar_state'
   );
   if (!state) return none;
-  const row = await db.get(SETS_SQL);
+  const look = await db.get(
+    `SELECT COUNT(*) AS n FROM pragma_table_info('similar_member') WHERE name = 'look'`
+  );
+  const row = await db.get(setsSQL(look?.n ? 's.look' : '0'));
   return {
     runAt: state.runAt,
     threshold: state.threshold,
     sets: row?.sets ?? '[]',
     copies: row?.copies ?? '[]',
+    matches: row?.matches ?? '[]',
   };
 };

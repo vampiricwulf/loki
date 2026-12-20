@@ -90,5 +90,13 @@ func TestSimilarSetsAPINamesCopies(t *testing.T) {
 		if want := map[string]string{"a.png": "a2.png"}[it.Path]; it.CopyOf != want {
 			t.Errorf("%s is a copy of %q, want %q", it.Path, it.CopyOf, want)
 		}
+		// Every file here has the same scan, so all but the first match it.
+		if it.MatchOf != "a2.png" {
+			t.Errorf("%s matches %q, want a2.png", it.Path, it.MatchOf)
+		}
+	}
+	// No job has recorded looks for these sets.
+	if want := [][]int{{0, 1, 2, 3, 4, 5, 6}}; !reflect.DeepEqual(view.Matches, want) {
+		t.Errorf("matches = %v, want %v", view.Matches, want)
 	}
 }

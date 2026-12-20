@@ -40,6 +40,9 @@ type similarNearItem struct {
 	// CopyOf is the first file with the same contents: the one asked about or
 	// an item before this one. Empty if there is none.
 	CopyOf string `json:"copyOf,omitempty"`
+	// MatchOf is the first file that this one is a copy of, or that looks the
+	// same and is censored as much. Empty if there is none.
+	MatchOf string `json:"matchOf,omitempty"`
 }
 
 func similarNearHandler(deps *Dependencies) http.HandlerFunc {
@@ -75,9 +78,14 @@ func similarNearHandler(deps *Dependencies) http.HandlerFunc {
 			httpError(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		matchOf, err := tasks.SimilarMatchOf(r.Context(), deps.DB, paths)
+		if err != nil {
+			httpError(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		near := make([]similarNearItem, len(items))
 		for i, it := range items {
-			near[i] = similarNearItem{SimilarHit: it, CopyOf: copyOf[it.Path]}
+			near[i] = similarNearItem{SimilarHit: it, CopyOf: copyOf[it.Path], MatchOf: matchOf[it.Path]}
 		}
 		writeJSON(w, map[string]any{"items": near})
 	}

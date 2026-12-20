@@ -21,7 +21,7 @@ const sets = indexSimilarSets({
 
 test('an item counts exact copies only while they are shown', () => {
   const library = ['a', 'a2', 'b', 'b2', 'c', 'c2'].map(item);
-  const context = (similarHideCopies: boolean, similarSets = sets): any => ({
+  const context = (hide: boolean | string, similarSets = sets): any => ({
     libraryLoadId: 'copies',
     textFilter: '',
     library,
@@ -31,7 +31,8 @@ test('an item counts exact copies only while they are shown', () => {
       filters: 'all',
       sortBy: 'name',
       groupSimilar: true,
-      similarHideCopies,
+      // eslint-disable-next-line no-nested-ternary
+      similarHide: typeof hide === 'string' ? hide : hide ? 'copies' : 'off',
     },
   });
   expect(libraryView(context(true)).map((i) => i.path)).toEqual(['a', 'c']);
@@ -42,6 +43,44 @@ test('an item counts exact copies only while they are shown', () => {
   expect(similarCount(context(true), item('c'))).toBe(1);
   // A server from before this says nothing about copies.
   expect(similarCount(context(true, indexSimilarSets(raw)), item('a'))).toBe(4);
+});
+
+test('files that look the same count once when matches are hidden', () => {
+  // big, its re-saved copy, a smaller version, another picture, and an exact
+  // copy of that one whose scan is of an older version of the file.
+  const looks = indexSimilarSets({
+    runAt: 1,
+    threshold: 98,
+    sets: [['big', 'resaved', 'small', 'other', 'other-copy']],
+    copies: [[0, 1, 2, 3, 3]],
+    matches: [[0, 0, 0, 3, 4]],
+  });
+  const context = (similarHide: string): any => ({
+    libraryLoadId: 'matches',
+    textFilter: '',
+    library: ['big', 'resaved', 'small', 'other', 'other-copy'].map(item),
+    settledQuery: { predicates: [] },
+    similarSets: looks,
+    settings: {
+      filters: 'all',
+      sortBy: 'name',
+      groupSimilar: true,
+      similarHide,
+    },
+  });
+  expect(similarCount(context('off'), item('big'))).toBe(5);
+  expect(similarCount(context('copies'), item('big'))).toBe(4);
+  expect(similarCount(context('matches'), item('big'))).toBe(2);
+  // An older server sends no matches: then hiding them hides the copies.
+  const older = indexSimilarSets({
+    runAt: 1,
+    threshold: 98,
+    sets: [['big', 'resaved', 'small', 'other', 'other-copy']],
+    copies: [[0, 1, 2, 3, 3]],
+  });
+  expect(
+    similarCount({ ...context('matches'), similarSets: older }, item('big'))
+  ).toBe(4);
 });
 
 test('only listed files count', () => {
