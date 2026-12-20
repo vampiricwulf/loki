@@ -291,10 +291,11 @@ func prepareHashOp(run *ItemRun) (*ItemProcessor, error) {
 				}
 				return counts[o].Load()
 			}
+			say := func(format string, a ...any) { run.Queue.PushJobStdout(run.Job.ID, fmt.Sprintf(format, a...)) }
+			sayReadThrough(ident, say)
 			if n(identFresh)+n(identCopy)+n(identLinked)+n(identChanged)+n(identStale) == 0 {
 				return nil
 			}
-			say := func(format string, a ...any) { run.Queue.PushJobStdout(run.Job.ID, fmt.Sprintf(format, a...)) }
 			say("Contents: %d new, %d a copy of another entry, %d another name of a linked file, %d changed and cleared to be worked out again",
 				n(identFresh), n(identCopy), n(identLinked), n(identChanged))
 			if nowLinked.Load() > 0 {

@@ -65,7 +65,7 @@ func TestHashStepNumbersCopiesThatWereHashedBefore(t *testing.T) {
 	}
 }
 
-// The names of a linked file are read once, however large it is.
+// A large file with several names is read to the end once.
 func TestHashStepReadsALinkedFileOnce(t *testing.T) {
 	dir := t.TempDir()
 	db := mediatest.NewLibrary(t, true)
@@ -82,7 +82,7 @@ func TestHashStepReadsALinkedFileOnce(t *testing.T) {
 	if ea, eb := entryOf(t, db, a), entryOf(t, db, b); ea.content == 0 || ea.content != eb.content {
 		t.Errorf("content a %d, b %d", ea.content, eb.content)
 	}
-	if wholes.Load() != 0 {
+	if wholes.Load() != 1 || len(entryOf(t, db, b).whole) != 64 {
 		t.Errorf("the file was read to the end %d time(s)", wholes.Load())
 	}
 }

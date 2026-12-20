@@ -11,6 +11,7 @@ import (
 	"github.com/stevecastle/shrike/embedindex"
 	"github.com/stevecastle/shrike/fileid"
 	"github.com/stevecastle/shrike/jobqueue"
+	"github.com/stevecastle/shrike/media"
 	"github.com/stevecastle/shrike/media/mediatest"
 )
 
@@ -288,4 +289,51 @@ func TestIngestOfACopyOfEntriesHashedBefore(t *testing.T) {
 	if got := resultsOf(t, db, c); got.suggested != 1 || got.faces != 1 || !got.hasSize {
 		t.Errorf("the new copy has %+v", got)
 	}
+}
+
+// A file over 3 MB is read to the end when it gets its number, so that one
+// written again with the same size and the same start is known by its end,
+// with no other file of its content to hold it against.
+func TestIngestNoticesALargeFileOfItsOwnWrittenAgainWithAnotherEnd(t *testing.T) {
+	mediatest.BothLayouts(t, func(t *testing.T, db *sql.DB) {
+		dir := t.TempDir()
+		size := media.ContentHeadBytes + 4096
+		data := fileBytes(1, size)
+		a := write(t, filepath.Join(dir, "a.mp4"), data)
+		_, wholes := countReads(t)
+		ingest(t, db, dir)
+		was := entryOf(t, db, a)
+		if len(was.whole) != 64 || wholes.Load() != 1 {
+			t.Fatalf("%+v after %d whole read(s)", was, wholes.Load())
+		}
+		results(t, db, a)
+
+		// The same bytes with a new date are the content's.
+		later := time.Now().Add(time.Hour).Truncate(time.Second)
+		write(t, a, data)
+		if err := os.Chtimes(a, later, later); err != nil {
+			t.Fatal(err)
+		}
+		if log, _ := ingest(t, db, dir); strings.Contains(log, "other bytes") || entryOf(t, db, a).seenMtime != later.UnixMilli() {
+			t.Fatalf("the same bytes: %+v\n%s", entryOf(t, db, a), log)
+		}
+		was = entryOf(t, db, a)
+
+		data[size-1]++
+		write(t, a, data)
+		log, out := ingest(t, db, dir)
+		if e := entryOf(t, db, a); e != was || resultsOf(t, db, a) != allResults {
+			t.Errorf("not asked: %+v (was %+v), %+v", e, was, resultsOf(t, db, a))
+		}
+		if len(out) != 0 || !strings.Contains(log, "1 have other bytes") {
+			t.Errorf("output %v\n%s", out, log)
+		}
+		log, out = ingest(t, db, dir, "--redo-changed")
+		if e := entryOf(t, db, a); e.content == was.content || len(e.whole) != 64 || e.whole == was.whole || resultsOf(t, db, a) != ownResults {
+			t.Errorf("asked: %+v (was %+v), %+v", e, was, resultsOf(t, db, a))
+		}
+		if len(out) != 1 || out[0] != a || !strings.Contains(log, "1 changed") {
+			t.Errorf("output %v\n%s", out, log)
+		}
+	})
 }

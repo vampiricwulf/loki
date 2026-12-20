@@ -122,19 +122,21 @@ func TestIdentifyGivesCopiesOneNumber(t *testing.T) {
 	})
 }
 
-func TestIdentifyReadsALargeFileWholeOnlyWhenAnotherStartsTheSame(t *testing.T) {
+// A file over 3 MB is known by its hash to the end, which is read once, when
+// the file gets its number: nothing else of the content is read for it.
+func TestIdentifyReadsALargeFileToTheEnd(t *testing.T) {
 	mediatest.BothLayouts(t, func(t *testing.T, db *sql.DB) {
 		dir := t.TempDir()
 		size := media.ContentHeadBytes + 4096
 		same := fileBytes(1, size)
 		tail := fileBytes(1, size)
 		tail[size-1]++
-		alone := libraryFile(t, db, filepath.Join(dir, "alone.mp4"), fileBytes(9, size))
+		small := libraryFile(t, db, filepath.Join(dir, "small.png"), fileBytes(9, 5000))
 		x := libraryFile(t, db, filepath.Join(dir, "x.mp4"), same)
 		_, wholes := countReads(t)
 		id := newIdentifier(db)
-		identifyFile(t, id, alone, false, stalePolicy{})
-		if got := identifyFile(t, id, x, false, stalePolicy{}); got != identFresh || wholes.Load() != 0 || entryOf(t, db, x).whole != "" {
+		identifyFile(t, id, small, false, stalePolicy{})
+		if got := identifyFile(t, id, x, false, stalePolicy{}); got != identFresh || wholes.Load() != 1 || len(entryOf(t, db, x).whole) != 64 {
 			t.Fatalf("x: outcome %v, %d whole read(s), whole %q", got, wholes.Load(), entryOf(t, db, x).whole)
 		}
 		y := libraryFile(t, db, filepath.Join(dir, "y.mp4"), same)
@@ -149,10 +151,10 @@ func TestIdentifyReadsALargeFileWholeOnlyWhenAnotherStartsTheSame(t *testing.T) 
 		if ex.content != ey.content || ez.content == ex.content || ex.hash != ez.hash {
 			t.Errorf("numbers x %d y %d z %d; heads equal %v", ex.content, ey.content, ez.content, ex.hash == ez.hash)
 		}
-		if len(ex.whole) != 64 || len(ez.whole) != 64 || ex.whole == ez.whole || entryOf(t, db, alone).whole != "" {
-			t.Errorf("whole-file hashes: x %q z %q alone %q", ex.whole, ez.whole, entryOf(t, db, alone).whole)
+		if len(ez.whole) != 64 || ex.whole == ez.whole || entryOf(t, db, small).whole != "" {
+			t.Errorf("whole-file hashes: x %q z %q small %q", ex.whole, ez.whole, entryOf(t, db, small).whole)
 		}
-		// x and y once each for y, and z for itself: x's is stored by then.
+		// x, y and z, once each.
 		if wholes.Load() != 3 {
 			t.Errorf("%d whole reads, want 3", wholes.Load())
 		}
@@ -416,17 +418,21 @@ func TestNoIdentifierForALibraryWithoutTheColumns(t *testing.T) {
 	}
 }
 
-// A large file is only read through when another one starts the same way, so
-// a content can be without a whole-file hash while none of its files can be
-// read. A file that was moved keeps its date: that settles it.
+// A large file that was moved is known by its hash, whatever date it has. A
+// content from a build that read a large file to the end only when another
+// started the same way can be without that hash while none of its files can
+// be read. A file that was moved keeps its date: that settles it.
 func TestIdentifyALargeFileWhoseOnlyCopyIsGone(t *testing.T) {
 	data := fileBytes(1, media.ContentHeadBytes+4096)
-	start := func(t *testing.T) (db *sql.DB, id *identifier, dir, x, hidden string, date time.Time) {
+	start := func(t *testing.T, older bool) (db *sql.DB, id *identifier, dir, x, hidden string, date time.Time) {
 		db = mediatest.NewLibrary(t, true)
 		dir = t.TempDir()
 		x = libraryFile(t, db, filepath.Join(dir, "x.mp4"), data)
 		id = newIdentifier(db)
 		identifyFile(t, id, x, false, stalePolicy{})
+		if older {
+			olderContent(t, db, x)
+		}
 		st, _ := os.Stat(x)
 		hidden = filepath.Join(t.TempDir(), "x.mp4")
 		if err := os.Rename(x, hidden); err != nil {
@@ -434,8 +440,19 @@ func TestIdentifyALargeFileWhoseOnlyCopyIsGone(t *testing.T) {
 		}
 		return db, id, dir, x, hidden, st.ModTime()
 	}
-	t.Run("the same date", func(t *testing.T) {
-		db, id, dir, x, _, date := start(t)
+	t.Run("another date", func(t *testing.T) {
+		db, id, dir, x, _, date := start(t, false)
+		moved := libraryFile(t, db, filepath.Join(dir, "moved.mp4"), data)
+		later := date.Add(time.Hour)
+		if err := os.Chtimes(moved, later, later); err != nil {
+			t.Fatal(err)
+		}
+		if got := identifyFile(t, id, moved, false, stalePolicy{}); got != identCopy || entryOf(t, db, moved).content != entryOf(t, db, x).content {
+			t.Errorf("outcome %v, content %d and %d", got, entryOf(t, db, moved).content, entryOf(t, db, x).content)
+		}
+	})
+	t.Run("older build, the same date", func(t *testing.T) {
+		db, id, dir, x, _, date := start(t, true)
 		moved := libraryFile(t, db, filepath.Join(dir, "moved.mp4"), data)
 		if err := os.Chtimes(moved, date, date); err != nil {
 			t.Fatal(err)
@@ -444,8 +461,8 @@ func TestIdentifyALargeFileWhoseOnlyCopyIsGone(t *testing.T) {
 			t.Errorf("outcome %v, content %d and %d", got, entryOf(t, db, moved).content, entryOf(t, db, x).content)
 		}
 	})
-	t.Run("another date", func(t *testing.T) {
-		db, id, dir, x, hidden, date := start(t)
+	t.Run("older build, another date", func(t *testing.T) {
+		db, id, dir, x, hidden, date := start(t, true)
 		other := libraryFile(t, db, filepath.Join(dir, "other.mp4"), data)
 		later := date.Add(time.Hour)
 		if err := os.Chtimes(other, later, later); err != nil {
@@ -454,7 +471,7 @@ func TestIdentifyALargeFileWhoseOnlyCopyIsGone(t *testing.T) {
 		if got := identifyFile(t, id, other, false, stalePolicy{}); got != identFresh || entryOf(t, db, other).content == entryOf(t, db, x).content {
 			t.Fatalf("nothing to compare with: outcome %v, content %d and %d", got, entryOf(t, db, other).content, entryOf(t, db, x).content)
 		}
-		// The file is back, and a third one has them all read: one content.
+		// The file is back, and a third one has it read: one content.
 		if err := os.Rename(hidden, x); err != nil {
 			t.Fatal(err)
 		}
@@ -469,9 +486,10 @@ func TestIdentifyALargeFileWhoseOnlyCopyIsGone(t *testing.T) {
 	})
 }
 
-// A file is held against the files of its content that are still what the
-// library saw. One that was changed itself, and not looked at since, says
-// nothing: the first of the two to be looked at stays the content's.
+// A file of a content from an older build is held against the files of the
+// content that are still what the library saw. One that was changed itself,
+// and not looked at since, says nothing: the first of the two to be looked at
+// stays the content's, and gives the content its hash.
 func TestIdentifyHoldsALargeFileOnlyAgainstFilesThatAreAsSeen(t *testing.T) {
 	db := mediatest.NewLibrary(t, true)
 	dir := t.TempDir()
@@ -493,6 +511,7 @@ func TestIdentifyHoldsALargeFileOnlyAgainstFilesThatAreAsSeen(t *testing.T) {
 	id := newIdentifier(db)
 	identifyFile(t, id, a, false, stalePolicy{})
 	identifyFile(t, id, b, false, stalePolicy{})
+	olderContent(t, db, a)
 	for path, bytes := range map[string][]byte{a: other, b: data} {
 		if err := os.Remove(path); err != nil {
 			t.Fatal(err)
@@ -501,10 +520,10 @@ func TestIdentifyHoldsALargeFileOnlyAgainstFilesThatAreAsSeen(t *testing.T) {
 	}
 
 	_, wholes := countReads(t)
-	if got := identifyFile(t, id, b, false, stalePolicy{}); got != identUnchanged || wholes.Load() != 0 {
-		t.Errorf("b: outcome %v after %d whole read(s)", got, wholes.Load())
+	if got := identifyFile(t, id, b, false, stalePolicy{}); got != identUnchanged || wholes.Load() != 1 || len(entryOf(t, db, b).whole) != 64 {
+		t.Errorf("b: outcome %v after %d whole read(s), %+v", got, wholes.Load(), entryOf(t, db, b))
 	}
-	// a is held against b now, which is as it was seen.
+	// a is held against the hash the content has now.
 	if got := identifyFile(t, id, a, false, stalePolicy{}); got != identStale {
 		t.Errorf("a: outcome %v", got)
 	}

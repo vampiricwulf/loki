@@ -18,12 +18,17 @@ import (
 //
 //	content.size   bytes
 //	content.head   SHA-256 of the first ContentHeadBytes, as media.hash
-//	content.whole  SHA-256 of the whole file: only over ContentHeadBytes, and
-//	               only once another file had the same size and head
+//	content.whole  SHA-256 of the whole file, for a file over ContentHeadBytes
 //
 // Two files are the same content when size and head are equal and, over
-// ContentHeadBytes, whole is equal too. Of the contents with one size and
-// head at most one has no whole: the second file met had both read through.
+// ContentHeadBytes, whole is equal too.
+//
+// A build before this one read a large file to the end only once another
+// file had the same size and head, and left whole empty until then. Of the
+// contents with one size and head at most one is like that. Such a content
+// covers how its files start, and a file written again with another end
+// could not be told from them. It gets its whole when one of its files is
+// looked at again, which reads every file of it (tasks/identify.go).
 //
 // media.seen_size, seen_mtime and seen_file are the file's size, modified
 // time (ms) and id on its drive at that look. An entry whose file still has
