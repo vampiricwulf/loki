@@ -1100,6 +1100,15 @@ func identifyIngested(ctx context.Context, db *sql.DB, id *identifier, added, ch
 		f     *seenFile
 		err   error
 	}
+	// The names of a linked file change together, but a folder need not say
+	// so: NTFS keeps a date with each name and brings only the one the file
+	// was written through up to date. So the other names the library has of a
+	// changed file are looked at too, after the rest. One that is as it was
+	// costs a stat.
+	names, err := otherNames(db, added, changed)
+	if err != nil {
+		return nil, err
+	}
 	total := len(added) + len(changed)
 	work := make(chan item)
 	seen := make(chan item, 16)
@@ -1133,24 +1142,17 @@ func identifyIngested(ctx context.Context, db *sql.DB, id *identifier, added, ch
 	var nowLinked int
 	var freed int64
 	next := time.Now().Add(scanHeartbeatInterval)
-	for it := range seen {
-		if err != nil {
-			continue // drain
-		}
-		if done++; time.Now().After(next) {
-			next = time.Now().Add(scanHeartbeatInterval)
-			say("Identifying: %d of %d", done, total)
-		}
+	settle := func(it item) {
 		if it.err != nil {
 			if ctx.Err() != nil {
 				err = ctx.Err()
 				cancel()
-				continue
+				return
 			}
 			if unread++; unread <= maxWalkWarnings {
 				say("Warning: %s was not identified: %v", it.path, it.err)
 			}
-			continue
+			return
 		}
 		// What happened is counted once the write went through: it is run
 		// again from the start if the database was locked.
@@ -1213,6 +1215,32 @@ func identifyIngested(ctx context.Context, db *sql.DB, id *identifier, added, ch
 			cancel()
 		}
 	}
+	for it := range seen {
+		if err != nil {
+			continue // drain
+		}
+		if done++; time.Now().After(next) {
+			next = time.Now().Add(scanHeartbeatInterval)
+			say("Identifying: %d of %d", done, total)
+		}
+		settle(it)
+	}
+	// Each is seen only now: linking may have moved its file's date.
+	for _, name := range names {
+		if err != nil {
+			break
+		}
+		it := item{path: name}
+		if it.f, it.err = seeFile(name); it.err != nil {
+			continue // gone, which is for Cleanup to find
+		}
+		if e, eerr := id.entry(name); eerr != nil || e.asSeen(it.f) {
+			err = eerr
+			continue
+		}
+		it.err = id.prepare(ctx, it.f, false)
+		settle(it)
+	}
 	if err != nil {
 		return redone, err
 	}
@@ -1238,6 +1266,41 @@ func identifyIngested(ctx context.Context, db *sql.DB, id *identifier, added, ch
 		say("Removed %d content number(s) no entry has any more", swept)
 	}
 	return redone, nil
+}
+
+// otherNames lists the entries that were last seen as names of the files
+// that changed and are not among the files of this run.
+func otherNames(db *sql.DB, added, changed []string) ([]string, error) {
+	listed := make(map[string]bool, len(added)+len(changed))
+	for _, p := range added {
+		listed[p] = true
+	}
+	for _, p := range changed {
+		listed[p] = true
+	}
+	var out []string
+	for _, p := range changed {
+		rows, err := db.Query(`SELECT o.path FROM media m JOIN media o ON o.seen_file = m.seen_file AND o.seen_file IS NOT NULL
+			WHERE m.path = ? AND m.seen_file IS NOT NULL AND o.path <> m.path`, p)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if !listed[name] && identifiable(name) {
+				listed[name] = true
+				out = append(out, name)
+			}
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // sayReadThrough tells what was done about contents from before every large

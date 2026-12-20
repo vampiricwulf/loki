@@ -790,10 +790,14 @@ func fileIDOf(t *testing.T, path string) string {
 }
 
 // A linked file that is changed in place, with the size and the start it
-// had, is known by its end.
+// had, is known by its end at each of its names: also at the one it was not
+// written through, for which a folder on NTFS still lists the old date.
 func TestIngestNoticesALinkedLargeFileChangedInPlace(t *testing.T) {
+	mediatest.BothLayouts(t, linkedLargeFileChangedInPlace)
+}
+
+func linkedLargeFileChangedInPlace(t *testing.T, db *sql.DB) {
 	dir := needLinks(t)
-	db := mediatest.NewLibrary(t, true)
 	size := media.ContentHeadBytes + 4096
 	data := fileBytes(1, size)
 	a, b := linkedTwice(t, db, dir, data)
@@ -814,7 +818,7 @@ func TestIngestNoticesALinkedLargeFileChangedInPlace(t *testing.T) {
 	}
 
 	log, out := ingest(t, db, dir, "--link")
-	if !strings.Contains(log, " have other bytes") || len(out) != 0 || !sameFileOnDisk(t, a, b) {
+	if !strings.Contains(log, "2 have other bytes") || len(out) != 0 || !sameFileOnDisk(t, a, b) {
 		t.Errorf("output %v\n%s", out, log)
 	}
 	if ea, eb := entryOf(t, db, a), entryOf(t, db, b); ea != wasA || eb != wasB {
