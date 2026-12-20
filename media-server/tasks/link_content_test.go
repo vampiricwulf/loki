@@ -828,3 +828,45 @@ func linkedLargeFileChangedInPlace(t *testing.T, db *sql.DB) {
 		t.Errorf("a %+v (was %+v), b %+v (was %+v)", ea, wasA, eb, wasB)
 	}
 }
+
+// A name of a linked file is not moved to another copy of its content.
+func TestIngestLeavesANameOfALinkedFileWithItsFile(t *testing.T) {
+	dir := needLinks(t)
+	db := mediatest.NewLibrary(t, true)
+	data := fileBytes(1, media.ContentHeadBytes+4096)
+	a, b := linkedTwice(t, db, dir, data)
+	c := write(t, filepath.Join(dir, "c.mp4"), data)
+	ingest(t, db, dir)
+	if sameFileOnDisk(t, a, c) || entryOf(t, db, c).content != entryOf(t, db, a).content {
+		t.Fatalf("c %+v, a %+v", entryOf(t, db, c), entryOf(t, db, a))
+	}
+	if _, err := db.Exec(`UPDATE media SET seen_mtime = seen_mtime + 5000, seen_file = '0:0' WHERE path = ?`, b); err != nil {
+		t.Fatal(err)
+	}
+	log, _ := ingest(t, db, dir, "--link")
+	if !sameFileOnDisk(t, a, b) || sameFileOnDisk(t, b, c) || strings.Contains(log, "freeing") {
+		t.Errorf("a and b one file %v, b and c one file %v\n%s", sameFileOnDisk(t, a, b), sameFileOnDisk(t, b, c), log)
+	}
+}
+
+// An entry vouches for a file only if it saw that very file. One whose path
+// names the file now, as after the link job, did not: the file is read.
+func TestIngestReadsALargeFileThatNoEntrySaw(t *testing.T) {
+	dir := needLinks(t)
+	db := mediatest.NewLibrary(t, true)
+	a, b := linkedTwice(t, db, dir, fileBytes(1, media.ContentHeadBytes+4096))
+	if _, err := db.Exec(`UPDATE media SET seen_file = '0:0' WHERE path = ?`, a); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE media SET seen_mtime = seen_mtime + 5000, seen_file = '0:1' WHERE path = ?`, b); err != nil {
+		t.Fatal(err)
+	}
+	_, wholes := countReads(t)
+	log, out := ingest(t, db, dir)
+	if eb := entryOf(t, db, b); eb.content != entryOf(t, db, a).content || eb.seenFileID != fileIDOf(t, b) || wholes.Load() != 1 {
+		t.Errorf("b %+v after %d whole read(s)", eb, wholes.Load())
+	}
+	if len(out) != 0 || strings.Contains(log, "other bytes") {
+		t.Errorf("output %v\n%s", out, log)
+	}
+}
