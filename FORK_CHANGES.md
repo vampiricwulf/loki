@@ -17,7 +17,7 @@ The version in `package.json` is the same as upstream's (2.40.0), and the fork d
 | 7 | [A typed search line](#7-a-typed-search-line) | viewer, server | `76c5648` `1865476` `471496a` `edd6ce5` `9b15f4a` `1199373` `342518c` `76384f6` `a7b951d` `2af43d5` `a9a3c4b` `023efde` `6cbdd43` (needs `4d27acc` and `2fa534b` from 5) | large |
 | 8 | [Faster library searches](#8-faster-library-searches) | server, viewer | `90a2009` `a428d52` (needs 7) | medium |
 | 9 | [Tests leave your own logs alone](#9-tests-leave-your-own-logs-alone) | server tests | `c7c5a61` | small |
-| 10 | [Similar images as one item](#10-similar-images-as-one-item) | server, viewer | `d730758` `17a5add` `f7bfbdf` `1e22568` `9f631d1` `225c8e1` `840f663` `222b9af` `de1d35e` (needs 7, and 11 before `1e22568`) | large |
+| 10 | [Similar images as one item](#10-similar-images-as-one-item) | server, viewer | `d730758` `17a5add` `f7bfbdf` `1e22568` `9f631d1` `225c8e1` `840f663` `222b9af` `de1d35e` `cb48fa0` (needs 7, and 11 before `1e22568`) | large |
 | 11 | [Changeable keyboard shortcuts](#11-changeable-keyboard-shortcuts) | viewer | `b2e331b` (needs `17a5add` and `f7bfbdf` from 10) | medium |
 | 12 | [Videos the browser can't decode](#12-videos-the-browser-cant-decode) | viewer | `7a12c3b` `982daa3` | medium |
 | 13 | [Jobs keep their results when the database is busy](#13-jobs-keep-their-results-when-the-database-is-busy) | server, viewer | `6ebb2a5` `114e4f4` `4dde266` `89ab50a` `f0a0d61` `e12da72` (`114e4f4` needs `4d27acc` from 5) | medium |
@@ -115,6 +115,7 @@ gitGraph
   commit id: "aacd623 example reordered"
   commit id: "d035654 copies by whole file"
   commit id: "de1d35e finds missed pairs"
+  commit id: "cb48fa0 groups around the best file"
 ```
 
 ### Taking everything
@@ -122,7 +123,7 @@ gitGraph
 ```bash
 git remote add wulf https://github.com/vampiricwulf/loki.git
 git fetch wulf
-git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5 bccdf57 222b9af 2f354b2 8a75c0c 455c239 0fd2195 4da2dce aacd623 d035654 de1d35e
+git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5 bccdf57 222b9af 2f354b2 8a75c0c 455c239 0fd2195 4da2dce aacd623 d035654 de1d35e cb48fa0
 ```
 
 The result is the same as this fork's `master`, apart from this guide and the README.
@@ -361,7 +362,7 @@ Commit `c7c5a61`. Running the Go tests added entries to the developer's real `qu
 
 ## 10. Similar images as one item
 
-Commits `d730758` (job and API), `17a5add` (helper), `f7bfbdf` (the library), `1e22568` (the side bar), `9f631d1` (the least censored file first), `840f663` (exact copies), `222b9af` (100% matches) and `de1d35e` (pairs the job missed). The side bar's keys are part of feature 11's list, so take `b2e331b` before it.
+Commits `d730758` (job and API), `17a5add` (helper), `f7bfbdf` (the library), `1e22568` (the side bar), `9f631d1` (the least censored file first), `840f663` (exact copies), `222b9af` (100% matches), `de1d35e` (pairs the job missed) and `cb48fa0` (groups around the best file). The side bar's keys are part of feature 11's list, so take `b2e331b` before it.
 
 A library with several sizes, crops or edits of the same picture lists it once, with a number for how many files there are. Opening it shows the others in a faded bar at the side.
 
@@ -413,6 +414,16 @@ Within a step the order is as before: most pixels, then the bigger file. A file 
 - A run takes longer. On a library of several hundred thousand images the comparing took a minute and a half; before, a whole run took half a minute.
 - **Run Group Similar Files once** after taking it. It needs only `d730758`.
 - Upstream's Find Duplicates sizes its hashes from the score in the same way (`lshParams` in `find_duplicates.go`). This commit doesn't change it.
+
+**`cb48fa0`: a group forms around its best file.** The library lists a group as its best file (the order of `9f631d1`), and the side bar shows what looks like the picture on screen. A group used to form around whichever file the job met first. A file could then look like the listed one without looking like that first file: it was an item of its own in the list, and stood in the other item's side bar as well.
+- Going from the best file down, a file that is in no group yet takes every other such file that is at least the percentage similar to it. Every file of a group looks like the file the group is listed as, and no two listed files look alike. Groups still don't grow along a chain.
+- **What is left:** a search can still list two look-alikes. When a group's best file isn't among the results, files of two different groups can both be listed.
+- The job reads the order when it runs (`SimilarRanks` in `media/similar_sets.go`, with a test that it agrees with the order of a set). A file that is tagged or measured later can outrank the file its group formed around, until the next run. Group after tagging, as the Library Refresh example does.
+- How it compares: files that share a bucket and are similar are linked first, on all cores. Groups then form within each chain of links. In a chain of up to 16,384 files every pair is compared, so a pair the hashing missed is still found when other files link the two. The files of longer chains go through the buckets a second time; that keeps eight bytes per file and table in memory.
+- Timed on a library of several hundred thousand images, the comparing alone: 46 s at 96% and 24 s at 98%, where `de1d35e` by itself took a minute and a half at 96%. Below that most of such a library is one chain: 220 s at 90% and 90 s at 80%.
+- **Run Group Similar Files once** after taking it. Groups change: where one file has many look-alikes they get larger.
+- It needs `de1d35e` and `9f631d1`. Taken without `d035654` from feature 21, the generated `docs/server/api.html` conflicts: take either side and run `npm run docs:api`. Nothing else conflicts, and the server tests pass that way.
+- Checked by the tests and by timing runs that read a library without writing to it. Nothing was looked at in the viewer, and no screenshot was taken.
 
 | Moving with Up and Down | Settings |
 |---|---|
