@@ -36,6 +36,7 @@ See **[FORK_CHANGES.md](FORK_CHANGES.md)** for the full guide: commit hashes, wh
 | Autoplay plays the look-alikes behind a picture | A picture that stands for its look-alikes in the list shows each of them for a second, and a pass through them all counts as one loop |
 | How censored each look-alike is | The server and the desktop app tell the viewer each file's censor level with the similar sets |
 | Autoplay skips censored versions | Censored versions behind a picture that is not censored are not played, unless a setting says to |
+| Autoplay loads the next file ahead | The file autoplay shows next is loaded while the one before is still on screen, so a picture or GIF is there the moment it is shown, with a setting to turn that off |
 | Tests leave your own logs alone | Running the server's tests no longer adds entries to the developer's own query log and workflow runs |
 
 ![Run a Workflow panel on the Home page](docs/fork/home-run-workflow.png)

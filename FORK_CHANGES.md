@@ -35,6 +35,7 @@ The version in `package.json` is the same as upstream's (2.41.0), and the fork d
 | 25 | [Autoplay plays the look-alikes behind a picture](#25-autoplay-plays-the-look-alikes-behind-a-picture) | viewer | `ac794d9` (needs 10 and 22) | small |
 | 26 | [How censored each look-alike is](#26-how-censored-each-look-alike-is) | server, viewer | `673e015` (needs 10, and 21 up to `d035654`) | small |
 | 27 | [Autoplay skips censored versions](#27-autoplay-skips-censored-versions) | viewer | `4e69193` (needs 25 and 26) | small |
+| 28 | [Autoplay loads the next file ahead](#28-autoplay-loads-the-next-file-ahead) | viewer | `5142824` (needs 27) | small |
 
 Each commit makes one change. The history is a straight line on top of upstream `master`:
 
@@ -138,6 +139,7 @@ gitGraph
   commit id: "ac794d9 autoplay: look-alikes"
   commit id: "673e015 censor levels"
   commit id: "4e69193 autoplay: skip censored"
+  commit id: "5142824 autoplay: next file loaded ahead"
 ```
 
 ### Taking everything
@@ -145,7 +147,7 @@ gitGraph
 ```bash
 git remote add wulf https://github.com/vampiricwulf/loki.git
 git fetch wulf
-git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5 bccdf57 222b9af 2f354b2 8a75c0c 455c239 0fd2195 4da2dce aacd623 d035654 de1d35e cb48fa0 f6c2ffd 4293b75 554bf23 98c146e d6004d0 7eefe8e bc2338d 458e465 ffc4869 dfcef00 0b06216 028f097 09d7b00 ac794d9 673e015 4e69193
+git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5 bccdf57 222b9af 2f354b2 8a75c0c 455c239 0fd2195 4da2dce aacd623 d035654 de1d35e cb48fa0 f6c2ffd 4293b75 554bf23 98c146e d6004d0 7eefe8e bc2338d 458e465 ffc4869 dfcef00 0b06216 028f097 09d7b00 ac794d9 673e015 4e69193 5142824
 ```
 
 The result is the same as this fork's `master`, apart from this guide and the README.
@@ -835,3 +837,31 @@ A set's least censored file stands for it in the list, so a picture that is not 
 - The side bar shows the same files as before; only autoplay passes them by.
 
 Run in the web viewer of a throwaway server, as for feature 25. An uncensored item with a file tagged `bar censor` and an untagged one showed itself and the untagged one, twice, and was left after 4 seconds. An item tagged `mosaic censoring` showed itself and its `bar censor` look-alike. With the setting at No, the first item showed all three of its files. The setting was changed in the viewer's stored settings, not through its settings panel.
+
+## 28. Autoplay loads the next file ahead
+
+Commit `5142824`, which needs feature 27.
+
+Autoplay showed a file and only then asked for it, so every change began with a moment of loading. At a second a file (feature 25) that was a good part of each one. The file it shows next is now loaded while the one before is still on screen.
+- **What comes next** (`autoPlayNext` in `autoplay-group.ts`): the next file of the group being played, which goes round, and the next item of the list. The censored versions autoplay skips (feature 27) are not loaded. In comic mode it is the page after the two on screen. Nothing is loaded ahead without autoplay, behind a peek, in battle mode, or by a second pane.
+- **How it is loaded** (`src/renderer/prefetch.ts`): the way the file's viewer will ask for it. That is the same address, with the number the pane counts for a file changed on disk, and where the pane shows thumbnails, the thumbnail's lookup under the viewer's own query name and then the thumbnail. The detail pane now picks its viewer through `playerKind` in that file, so the two cannot disagree about a file.
+- **A picture** is held and decoded until it is let go. A GIF's frame information is read as well, so its loops are known at once.
+- **A video** is read in a muted player that is never shown. Players do not share what they have read, so this saves the reading of the file, not the start of the player. A video that would be streamed (HLS) is left alone, since the stream is made on the server when asked for. Sound files are not loaded ahead.
+- **Prefetch Next File**, a new autoplay setting, is Yes by default. With No, each file is loaded when it is shown, as before.
+
+Tests: `prefetch.test.tsx` loads each kind of file ahead, then shows it in its real viewer and compares what the two asked for. `autoplay-group.test.ts` has which files come next, and `detail-on-screen.test.tsx` what the detail pane passes on.
+
+Measured on generated files: noisy 4000×3000 PNGs of 31 to 34 MB, two three-second 1080p videos and a GIF, in the web viewer of a throwaway server and in the packaged desktop app on a scratch profile, with a time of 3 seconds. A script in the page took the time from the viewer being given a file until the file was loaded, and until a picture was decoded.
+
+| | Web, without | Web, with | Desktop, without | Desktop, with |
+| --- | --- | --- | --- | --- |
+| Picture loaded | 44 to 93 ms | 0 | 51 to 69 ms | 0 |
+| Picture decoded | 153 to 201 ms | 0 to 2 ms | 142 to 157 ms | 0 to 4 ms |
+| GIF loaded | 19 to 23 ms | 0 | 14 to 30 ms | 0 |
+| Video's first frame | 27 to 152 ms | 23 to 43 ms | 22 to 68 ms | 26 to 78 ms |
+
+- Pictures and GIFs were already loaded every time they were shown. In the web run the page listed one fetch for each picture that came next, started as the file before it came on screen.
+- Videos show no difference these runs can tell apart: four showings each, from a local disk.
+- With three of the PNGs as one item (the web viewer only, sets written into the database by hand, a time of 2 seconds and 2 loops), 16 of 20 one-second changes took 30 to 131 ms to load without it, and none did with it. Three of the 20 were loaded but had to be decoded again, in 113 to 122 ms: the item after the group both times, and the group's first file once. Two files were held ahead in that run, against one in the runs above.
+
+Not run: the pane showing thumbnails, HLS, files on a slow disk or a network share, and a group in the desktop app. The setting was changed in the stored settings, not through the settings panel.
