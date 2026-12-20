@@ -1,6 +1,6 @@
 {
   "name": "loki",
-  "version": "2.40.0",
+  "version": "2.41.0",
   "type": "commonjs",
   "productName": "Lowkey Media Viewer",
   "description": "A Media library for quick curation.",
@@ -261,7 +261,7 @@
         "src/main/resources/bin/darwin/ffprobe",
         "src/main/resources/bin/darwin/unrar"
       ],
-      "icon": "assets/icon.png",
+      "icon": "assets/icon.icns",
       "gatekeeperAssess": false,
       "extraResources": [
         {
@@ -405,6 +405,7 @@
       "target": [
         "AppImage"
       ],
+      "icon": "assets/icon-window.png",
       "category": "Development",
       "extraResources": [
         {
