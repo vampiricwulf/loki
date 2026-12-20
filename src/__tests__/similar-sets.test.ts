@@ -1,4 +1,5 @@
 import {
+  censorLevel,
   collapseSimilar,
   indexSimilarSets,
   lookAlikes,
@@ -445,5 +446,39 @@ describe('look-alikes in other sets', () => {
         });
       expect(behind.size).toBe(found.length - want.size);
     }
+  });
+});
+
+describe('how censored a file is', () => {
+  const told = indexSimilarSets({
+    runAt: 1,
+    threshold: 98,
+    sets: [['clean.png', 'steam.png', 'bars.png']],
+    censored: [[0, 1, 2]],
+    near: {
+      paths: ['far.png', 'bars.png', 'best.png'],
+      ids: [1, 2, 3],
+      // Not in the order of the paths: the levels go with the paths.
+      ranks: [2, 1, 0],
+      lists: [[2], [], []],
+      censored: [2, 2, 0],
+    },
+  });
+
+  test('is told for the files of a set', () => {
+    expect(censorLevel(told, 'clean.png')).toBe(0);
+    expect(censorLevel(told, 'steam.png')).toBe(1);
+    expect(censorLevel(told, 'bars.png')).toBe(2);
+  });
+
+  test('is told for a file in no set that looks like one in a set', () => {
+    expect(censorLevel(told, 'far.png')).toBe(2);
+    expect(censorLevel(told, 'best.png')).toBe(0);
+  });
+
+  test('is not known for other files, or from a server that says none', () => {
+    expect(censorLevel(told, 'elsewhere.png')).toBeUndefined();
+    expect(censorLevel(null, 'clean.png')).toBeUndefined();
+    expect(censorLevel(sets, 'big.png')).toBeUndefined();
   });
 });

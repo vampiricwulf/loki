@@ -100,3 +100,34 @@ func TestSimilarSetsAPINamesCopies(t *testing.T) {
 		t.Errorf("matches = %v, want %v", view.Matches, want)
 	}
 }
+
+// The live lookup says how censored each file is, the one asked about too.
+func TestSimilarSetsAPITellsCensorLevels(t *testing.T) {
+	db := newFacesTestDB(t)
+	deps := &Dependencies{DB: db}
+	model := tasks.ActiveEmbedModel().ID
+	for _, p := range []string{"clean.png", "barred.png"} {
+		if _, err := db.Exec(`INSERT INTO media (path) VALUES (?)`, p); err != nil {
+			t.Fatal(err)
+		}
+		if err := media.UpsertEmbedding(db, p, model, []float32{1, 0}, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(`INSERT INTO media_tag_by_category (media_path, tag_label, category_label) VALUES ('barred.png', 'bar censor', 'Suggested')`); err != nil {
+		t.Fatal(err)
+	}
+	for asked, want := range map[string][2]int{"clean.png": {0, 2}, "barred.png": {2, 0}} {
+		var near struct {
+			Censored *int
+			Items    []struct{ Censored *int }
+		}
+		decodeJSON(t, dupReq(t, similarNearHandler(deps), "GET", "/api/similar-sets/near?path="+asked, "", ""), &near)
+		if len(near.Items) != 1 || near.Censored == nil || near.Items[0].Censored == nil {
+			t.Fatalf("near %s = %+v, want a level for it and for its one look-alike", asked, near)
+		}
+		if got := [2]int{*near.Censored, *near.Items[0].Censored}; got != want {
+			t.Errorf("near %s: censored %v, want %v", asked, got, want)
+		}
+	}
+}

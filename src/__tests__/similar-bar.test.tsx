@@ -85,6 +85,28 @@ test('the stored set is there at once, the lookup adds to it once the user rests
   expect(filesSent().pop()).toEqual(['c.png', 'a.png', 'b.png']);
 });
 
+test('the lookup tells how censored its files are, the open one too', async () => {
+  fetchMock.mockImplementation(() =>
+    Promise.resolve({
+      ok: true,
+      json: () =>
+        Promise.resolve({
+          censored: 0,
+          items: [{ path: 'c.png', censored: 2 }, { path: 'a.png' }],
+        }),
+    })
+  );
+  render(<SimilarBar opened="b.png" />);
+  await wait(1000);
+  const sent = mockSend.mock.calls.filter(([type]) => type === 'SIMILAR_FILES');
+  // The stored set first, which says nothing of it.
+  expect(sent[0][1].censored).toBeUndefined();
+  expect(sent[sent.length - 1][1].censored).toEqual({
+    'b.png': 0,
+    'c.png': 2,
+  });
+});
+
 // The list puts a file behind one it looks like, in its set or not, and the
 // lookup stops at its nearest hundred: the stored ones have to stay.
 test('files stored as look-alikes outside the set are there too, whatever the lookup finds', async () => {

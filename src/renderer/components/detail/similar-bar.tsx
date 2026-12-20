@@ -84,9 +84,14 @@ export default function SimilarBar({ opened, covered = false }: Props) {
       libraryService.send('SIMILAR_CLOSE');
       return undefined;
     }
-    const show = (paths: string[], near?: Map<string, string>) =>
+    const show = (
+      paths: string[],
+      near?: Map<string, string>,
+      censored?: Record<string, number>
+    ) =>
       libraryService.send('SIMILAR_FILES', {
         opened,
+        censored,
         paths:
           hide === 'matches' || hide === 'copies'
             ? withoutCopies(opened, paths, [
@@ -111,8 +116,14 @@ export default function SimilarBar({ opened, covered = false }: Props) {
           }
         );
         if (!res.ok) return;
-        const { items } = (await res.json()) as {
-          items: { path: string; copyOf?: string; matchOf?: string }[];
+        const { items, censored } = (await res.json()) as {
+          items: {
+            path: string;
+            copyOf?: string;
+            matchOf?: string;
+            censored?: number;
+          }[];
+          censored?: number;
         };
         if (controller.signal.aborted) return;
         const near = items.map((item) => item.path);
@@ -124,7 +135,13 @@ export default function SimilarBar({ opened, covered = false }: Props) {
             (hide === 'matches' && i.matchOf) || i.copyOf || i.path,
           ])
         );
-        show([...near, ...stored.filter((p) => !found.has(p))], firsts);
+        // An older server says nothing of how censored they are.
+        const levels = Object.fromEntries(
+          [{ path: opened, censored }, ...items].flatMap((i) =>
+            typeof i.censored === 'number' ? [[i.path, i.censored]] : []
+          )
+        );
+        show([...near, ...stored.filter((p) => !found.has(p))], firsts, levels);
       } catch {
         // No server, or the user moved on: the stored set stands.
       }

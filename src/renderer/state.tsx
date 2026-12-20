@@ -1948,7 +1948,8 @@ export const libraryMachine = createMachine(
                 return setSimilar(
                   context.similarView,
                   event.opened,
-                  (event.paths as string[]).filter((p) => !gone.has(p))
+                  (event.paths as string[]).filter((p) => !gone.has(p)),
+                  event.censored
                 );
               },
             }),

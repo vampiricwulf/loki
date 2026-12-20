@@ -43,6 +43,9 @@ type similarNearItem struct {
 	// MatchOf is the first file that this one is a copy of, or that looks the
 	// same and is censored as much. Empty if there is none.
 	MatchOf string `json:"matchOf,omitempty"`
+	// Censored is how much of the picture its tags say is covered, from 0 for
+	// nothing to 2: the level the stored sets give for their files.
+	Censored int `json:"censored"`
 }
 
 func similarNearHandler(deps *Dependencies) http.HandlerFunc {
@@ -83,10 +86,15 @@ func similarNearHandler(deps *Dependencies) http.HandlerFunc {
 			httpError(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		censored, err := media.CensorLevels(r.Context(), deps.DB, paths)
+		if err != nil {
+			httpError(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		near := make([]similarNearItem, len(items))
 		for i, it := range items {
-			near[i] = similarNearItem{SimilarHit: it, CopyOf: copyOf[it.Path], MatchOf: matchOf[it.Path]}
+			near[i] = similarNearItem{SimilarHit: it, CopyOf: copyOf[it.Path], MatchOf: matchOf[it.Path], Censored: censored[it.Path]}
 		}
-		writeJSON(w, map[string]any{"items": near})
+		writeJSON(w, map[string]any{"items": near, "censored": censored[path]})
 	}
 }

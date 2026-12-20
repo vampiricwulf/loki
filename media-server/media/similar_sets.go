@@ -49,6 +49,10 @@ type SimilarSetsView struct {
 	// is none before it. A copy whose scan is out of date isn't one of them, so
 	// a reader that hides matches hides the files of Copies too.
 	Matches [][]int `json:"matches"`
+	// Censored has, for each path in Sets, how much of the picture its tags
+	// say is covered (censorLevelSQL): a set is ordered by it first, and a
+	// viewer can leave the more censored files out of what it plays.
+	Censored [][]int `json:"censored"`
 	// Near is for a list that has only some of the library's files.
 	Near SimilarNear `json:"near"`
 }
@@ -70,6 +74,8 @@ type SimilarNear struct {
 	// Lists has the files each one looks like. A pair is in one of its two
 	// files' lists. A number that isn't in IDs is of a file that has gone.
 	Lists [][]int `json:"lists"`
+	// Censored is each file's level, as in SimilarSetsView.
+	Censored []int `json:"censored"`
 }
 
 func initSimilarSchema(db *sql.DB) error {
@@ -273,7 +279,7 @@ func SimilarRanks(ctx context.Context, db *sql.DB) (map[string]int, error) {
 
 // similarNear reads the files that have a look-alike outside their set.
 func similarNear(ctx context.Context, db *sql.DB, near *SimilarNear) error {
-	rows, err := db.QueryContext(ctx, `SELECT m.path, s.near_id, s.near FROM similar_member s
+	rows, err := db.QueryContext(ctx, `SELECT m.path, s.near_id, s.near, COALESCE(c.level, 0) FROM similar_member s
 	JOIN media m ON m.path = s.media_path
 	LEFT JOIN (`+censorLevelSQL+`) c ON c.media_path = m.path
 	WHERE s.near_id > 0 ORDER BY `+similarBestFirstSQL)
@@ -283,8 +289,8 @@ func similarNear(ctx context.Context, db *sql.DB, near *SimilarNear) error {
 	defer rows.Close()
 	for rows.Next() {
 		var p, text string
-		var id int
-		if err := rows.Scan(&p, &id, &text); err != nil {
+		var id, level int
+		if err := rows.Scan(&p, &id, &text, &level); err != nil {
 			return err
 		}
 		list := []int{}
@@ -293,14 +299,15 @@ func similarNear(ctx context.Context, db *sql.DB, near *SimilarNear) error {
 		}
 		near.Ranks = append(near.Ranks, len(near.Paths))
 		near.Paths, near.IDs, near.Lists = append(near.Paths, p), append(near.IDs, id), append(near.Lists, list)
+		near.Censored = append(near.Censored, level)
 	}
 	return rows.Err()
 }
 
 // SimilarSets returns every set that still has two files or more.
 func SimilarSets(ctx context.Context, db *sql.DB) (SimilarSetsView, error) {
-	view := SimilarSetsView{Sets: [][]string{}, Copies: [][]int{}, Matches: [][]int{},
-		Near: SimilarNear{Paths: []string{}, Ranks: []int{}, IDs: []int{}, Lists: [][]int{}}}
+	view := SimilarSetsView{Sets: [][]string{}, Copies: [][]int{}, Matches: [][]int{}, Censored: [][]int{},
+		Near: SimilarNear{Paths: []string{}, Ranks: []int{}, IDs: []int{}, Lists: [][]int{}, Censored: []int{}}}
 	err := db.QueryRowContext(ctx, `SELECT threshold, run_at FROM similar_state`).Scan(&view.Threshold, &view.RunAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return view, nil
@@ -317,7 +324,7 @@ func SimilarSets(ctx context.Context, db *sql.DB) (SimilarSetsView, error) {
 	}
 	defer rows.Close()
 	var set []string
-	var copies, matches []int
+	var copies, matches, levels []int
 	first := map[contents]int{}
 	firstLook := map[look]int{}
 	current := int64(-1)
@@ -326,8 +333,9 @@ func SimilarSets(ctx context.Context, db *sql.DB) (SimilarSetsView, error) {
 			view.Sets = append(view.Sets, set)
 			view.Copies = append(view.Copies, copies)
 			view.Matches = append(view.Matches, matches)
+			view.Censored = append(view.Censored, levels)
 		}
-		set, copies, matches = nil, nil, nil
+		set, copies, matches, levels = nil, nil, nil, nil
 		clear(first)
 		clear(firstLook)
 	}
@@ -354,6 +362,7 @@ func SimilarSets(ctx context.Context, db *sql.DB) (SimilarSetsView, error) {
 			firstLook[l] = like
 		}
 		set, copies, matches = append(set, p), append(copies, at), append(matches, like)
+		levels = append(levels, l.censored)
 	}
 	flush()
 	return view, rows.Err()
@@ -401,6 +410,36 @@ func SameLooks(paths []string, vecs [][]float32, minScore float32) []int {
 	return looks
 }
 
+// CensorLevels gives the level censorLevelSQL finds for each of paths that
+// has one of its tags; a path it leaves out counts as 0.
+func CensorLevels(ctx context.Context, db *sql.DB, paths []string) (map[string]int, error) {
+	levels := map[string]int{}
+	if len(paths) == 0 {
+		return levels, nil
+	}
+	args := make([]any, len(paths))
+	for i, p := range paths {
+		args[i] = p
+	}
+	rows, err := db.QueryContext(ctx, strings.Replace(censorLevelSQL, censorLevelGroup,
+		` AND media_path IN (`+strings.TrimSuffix(strings.Repeat("?,", len(paths)), ",")+`)`+censorLevelGroup, 1), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p string
+		var level int
+		if err := rows.Scan(&p, &level); err != nil {
+			return nil, err
+		}
+		if level != 0 {
+			levels[p] = level
+		}
+	}
+	return levels, rows.Err()
+}
+
 // MatchOf gives, for each of paths that is a copy of one before it or looks
 // the same and is censored as much, the first such path. It is the live
 // counterpart of Copies and Matches read together.
@@ -414,27 +453,12 @@ func MatchOf(ctx context.Context, db *sql.DB, model string, paths []string, minS
 		return nil, err
 	}
 	vecs := make([][]float32, len(paths))
-	args := make([]any, len(paths))
 	place := make(map[string]int, len(paths))
 	for i, p := range paths {
-		vecs[i], args[i], place[p] = stored[p], p, i
+		vecs[i], place[p] = stored[p], i
 	}
-	censored := map[string]int{}
-	rows, err := db.QueryContext(ctx, strings.Replace(censorLevelSQL, censorLevelGroup,
-		` AND media_path IN (`+strings.TrimSuffix(strings.Repeat("?,", len(paths)), ",")+`)`+censorLevelGroup, 1), args...)
+	censored, err := CensorLevels(ctx, db, paths)
 	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var p string
-		var level int
-		if err := rows.Scan(&p, &level); err != nil {
-			return nil, err
-		}
-		censored[p] = level
-	}
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	first := make([]int, len(paths))

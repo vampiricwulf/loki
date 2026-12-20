@@ -50,11 +50,12 @@ const load = async () => {
     sets: JSON.parse(answer.sets),
     copies: JSON.parse(answer.copies),
     matches: JSON.parse(answer.matches),
+    censored: JSON.parse(answer.censored),
     near: JSON.parse(answer.near),
   };
 };
 
-const noNear = { paths: [], ids: [], ranks: [], lists: [] };
+const noNear = { paths: [], ids: [], ranks: [], lists: [], censored: [] };
 
 test('a library the job never ran on has no sets', async () => {
   expect(await load()).toEqual({
@@ -63,6 +64,7 @@ test('a library the job never ran on has no sets', async () => {
     sets: [],
     copies: [],
     matches: [],
+    censored: [],
     near: noNear,
   });
   await tables();
@@ -72,6 +74,7 @@ test('a library the job never ran on has no sets', async () => {
     sets: [],
     copies: [],
     matches: [],
+    censored: [],
     near: noNear,
   });
 });
@@ -105,7 +108,7 @@ test('matches name the first file with the same look and censor level in the set
       'mosaic censoring',
       'Suggested',
     ]); // eslint-disable-line no-await-in-loop
-  const { sets, matches } = await load();
+  const { sets, matches, censored } = await load();
   const one = sets.findIndex((s: string[]) => s[0] === 'big');
   expect(sets[one]).toEqual([
     'big',
@@ -117,6 +120,7 @@ test('matches name the first file with the same look and censor level in the set
     'censored-small',
   ]);
   expect(matches[one]).toEqual([0, 0, 2, 3, 4, 5, 5]);
+  expect(censored[one]).toEqual([0, 0, 0, 0, 0, 2, 2]);
   expect(matches[1 - one]).toEqual([0, 0]);
 });
 
@@ -205,12 +209,16 @@ test('each set lists the most pixels first, then the bigger file, then the short
   await add('b-copy', 2, [20, 20, 5]);
   await add('b', 2, [20, 20, 5]);
   await add('b-heavy', 2, [20, 20, 6]);
-  const { sets, copies, matches, ...rest } = await load();
+  const { sets, copies, matches, censored, ...rest } = await load();
   expect(copies).toEqual([
     [0, 1, 2],
     [0, 1, 2],
   ]);
   expect(matches).toEqual(copies);
+  expect(censored).toEqual([
+    [0, 0, 0],
+    [0, 0, 0],
+  ]);
   expect(rest).toEqual({ runAt: 1700000000, threshold: 98, near: noNear });
   expect(sets).toHaveLength(2);
   expect(sets).toEqual(
@@ -242,9 +250,12 @@ test('the least censored file comes first, whatever its size', async () => {
         'Suggested',
       ]);
   }
-  expect((await load()).sets).toEqual([
+  const answer = await load();
+  expect(answer.sets).toEqual([
     ['clean', 'untagged', 'disputed', 'steam', 'mosaic', 'plain'],
   ]);
+  // The viewer is told how censored each is.
+  expect(answer.censored).toEqual([[0, 0, 1, 1, 2, 2]]);
 });
 
 test('a file no longer in the library leaves its set, and a set of one is none', async () => {
@@ -298,6 +309,7 @@ test('files that look like one outside their set come with their place in the or
     ids: number[];
     ranks: number[];
     lists: number[][];
+    censored: number[];
   };
   const rows = found.paths
     .map((path, i) => ({
@@ -305,14 +317,15 @@ test('files that look like one outside their set come with their place in the or
       id: found.ids[i],
       rank: found.ranks[i],
       list: found.lists[i],
+      censored: found.censored[i],
     }))
     .sort((a, b) => a.rank - b.rank);
   // The larger one, then the heavier one, then the covered one. A file that
   // is no longer in the library is left out; its number stays in the lists.
-  expect(rows.map(({ path, id, list }) => ({ path, id, list }))).toEqual([
-    { path: 'a2', id: 1, list: [2] },
-    { path: 'b2', id: 2, list: [] },
-    { path: 'alone', id: 3, list: [1, 2, 9] },
+  expect(rows.map(({ rank, ...row }) => row)).toEqual([
+    { path: 'a2', id: 1, list: [2], censored: 0 },
+    { path: 'b2', id: 2, list: [], censored: 0 },
+    { path: 'alone', id: 3, list: [1, 2, 9], censored: 2 },
   ]);
 });
 

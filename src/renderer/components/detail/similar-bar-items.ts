@@ -10,21 +10,31 @@ export type SimilarView = {
   paths: string[];
   /** The other file shown in its place; null while it is `opened` itself. */
   shown: Item | null;
+  /**
+   * How censored the live lookup said files are, 0 to 2, by path. It knows
+   * files the stored sets don't, and their tags as they are now.
+   */
+  censored?: Record<string, number>;
 };
 
 /**
  * The bar for `opened` with the files found so far. Until the user has moved
  * in it the given order counts; after that nothing may change place, so new
- * files go to the end.
+ * files go to the end. What was said of how censored its files are stays:
+ * the stored set is sent again without it.
  */
 export function setSimilar(
   view: SimilarView | null,
   opened: string,
-  found: string[]
+  found: string[],
+  levels?: Record<string, number>
 ): SimilarView {
   const all = [opened, ...found.filter((p) => p !== opened)];
-  const shown = view?.opened === opened ? view.shown : null;
-  if (!view || !shown) return { opened, paths: all, shown: null };
+  const same = view?.opened === opened ? view : null;
+  const shown = same?.shown ?? null;
+  const censored =
+    same?.censored || levels ? { ...same?.censored, ...levels } : undefined;
+  if (!view || !shown) return { opened, paths: all, shown: null, censored };
   const wanted = new Set(all);
   const kept = view.paths.filter((p) => wanted.has(p) || p === shown.path);
   const there = new Set(kept);
@@ -32,6 +42,7 @@ export function setSimilar(
     opened,
     paths: [...kept, ...all.filter((p) => !there.has(p))],
     shown,
+    censored,
   };
 }
 

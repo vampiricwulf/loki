@@ -30,6 +30,25 @@ describe('the files of the bar', () => {
     expect(later.shown).toBe(moved.shown);
   });
 
+  test('keeps how censored its files are told to be', () => {
+    const stored = setSimilar(null, 'b', ['a']);
+    expect(stored.censored).toBeUndefined();
+    const looked = setSimilar(stored, 'b', ['a', 'c'], { b: 0, c: 2 });
+    expect(looked.censored).toEqual({ b: 0, c: 2 });
+    // The stored set is sent again when the sets load; it says no levels.
+    expect(setSimilar(looked, 'b', ['a']).censored).toEqual({ b: 0, c: 2 });
+    expect(setSimilar(looked, 'b', ['a'], { c: 1 }).censored).toEqual({
+      b: 0,
+      c: 1,
+    });
+    // Another file: what was told about the last one's is of no use.
+    expect(setSimilar(looked, 'x', ['c']).censored).toBeUndefined();
+    expect(setSimilar(looked, 'x', ['c'], { x: 1 }).censored).toEqual({ x: 1 });
+    // After the user moved in the bar it is kept as well.
+    const moved = stepSimilar(looked, 1, item)!;
+    expect(setSimilar(moved, 'b', ['a', 'c']).censored).toEqual({ b: 0, c: 2 });
+  });
+
   test('a lower percentage drops files, but never the one on screen', () => {
     const moved = stepSimilar(setSimilar(null, 'b', ['a', 'c']), 1, item)!;
     expect(setSimilar(moved, 'b', []).paths).toEqual(['b', 'a']);

@@ -39,18 +39,22 @@ const CENSOR_LEVEL_SQL = `SELECT media_path, CASE
 // `matches` is the same for the first file with the same look, as the job
 // numbered it, and the same censor level; a look of 0 is like no other.
 // `look` is the column, or 0 for a table from before the job recorded it.
+// `censored` is each file's censor level, for a viewer that leaves the more
+// censored files out of what it plays.
 const setsSQL = (
   look: string,
   content: boolean
 ) => `SELECT json_group_array(json(paths)) AS sets,
   json_group_array(json(firsts)) AS copies,
-  json_group_array(json(likes)) AS matches
+  json_group_array(json(likes)) AS matches,
+  json_group_array(json(levels)) AS censored
 FROM (
   SELECT json_group_array(path) OVER running AS paths,
     json_group_array(first - 1) OVER running AS firsts,
     json_group_array(first_like - 1) OVER running AS likes,
+    json_group_array(level) OVER running AS levels,
     place, files
-  FROM (SELECT set_id, path, place, files,
+  FROM (SELECT set_id, path, place, files, level,
     CASE WHEN hash <> '' AND size > 0
       THEN MIN(place) OVER (PARTITION BY set_id, hash, size, whole) ELSE place END AS first,
     CASE WHEN look <> 0
@@ -74,14 +78,16 @@ FROM (
 
 // The files that look like one outside their set, as one JSON text: their
 // paths, the numbers the job gave them, each one's place among them in the
-// order of a set (lower is better), and the numbers of the files each looks
-// like. media-server/media/similar_sets.go's SimilarNear says what it is for.
+// order of a set (lower is better), the numbers of the files each looks
+// like, and each one's censor level. media-server/media/similar_sets.go's SimilarNear says what it is for.
 // A file in no set has a row with a set of its own, which the query above
 // drops as a set of one.
 const NEAR_SQL = `SELECT json_object('paths', json_group_array(path),
   'ids', json_group_array(id), 'ranks', json_group_array(place),
-  'lists', json_group_array(json(near))) AS near
+  'lists', json_group_array(json(near)),
+  'censored', json_group_array(level)) AS near
 FROM (SELECT s.media_path AS path, s.near_id AS id,
+    COALESCE(c.level, 0) AS level,
     CASE WHEN json_valid(s.near) THEN s.near ELSE '[]' END AS near,
     ROW_NUMBER() OVER (ORDER BY COALESCE(c.level, 0),
       COALESCE(m.width, 0) * COALESCE(m.height, 0) DESC,
@@ -90,7 +96,7 @@ FROM (SELECT s.media_path AS path, s.near_id AS id,
   LEFT JOIN (${CENSOR_LEVEL_SQL}) c ON c.media_path = s.media_path
   WHERE s.near_id > 0)`;
 
-const NO_NEAR = '{"paths":[],"ids":[],"ranks":[],"lists":[]}';
+const NO_NEAR = '{"paths":[],"ids":[],"ranks":[],"lists":[],"censored":[]}';
 
 /** NEAR_SQL's answer, or none for a table from before the job recorded it. */
 const loadNear = async (db: Connection): Promise<string> => {
@@ -105,7 +111,7 @@ const loadNear = async (db: Connection): Promise<string> => {
 /**
  * The sets of near-identical images the media server's group-similar job
  * stored, or none: the job may never have run, and the tables may be missing.
- * `sets`, `copies`, `matches` and `near` are JSON text.
+ * `sets`, `copies`, `matches`, `censored` and `near` are JSON text.
  */
 export const loadSimilarSets = (db: Connection) => async () => {
   const none = {
@@ -114,6 +120,7 @@ export const loadSimilarSets = (db: Connection) => async () => {
     sets: '[]',
     copies: '[]',
     matches: '[]',
+    censored: '[]',
     near: NO_NEAR,
   };
   const tables = await db.get(
@@ -139,6 +146,7 @@ export const loadSimilarSets = (db: Connection) => async () => {
     sets: row?.sets ?? '[]',
     copies: row?.copies ?? '[]',
     matches: row?.matches ?? '[]',
+    censored: row?.censored ?? '[]',
     near: await loadNear(db),
   };
 };

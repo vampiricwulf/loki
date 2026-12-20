@@ -13460,6 +13460,18 @@ paths:
                       type: array
                       items:
                         type: integer
+                  censored:
+                    type: array
+                    description: >-
+                      For each path in `sets`, how much of the picture its censorship tags say is
+                      covered, which a set is ordered by first: 0 for nothing, also for a file with
+                      none of those tags; 1 for parts the scene itself hides, such as steam or hair,
+                      and for a file tagged both `censored` and `uncensored`; 2 for parts covered
+                      over. A viewer can leave the more censored files out of what it plays.
+                    items:
+                      type: array
+                      items:
+                        type: integer
                   near:
                     type: object
                     description: >-
@@ -13468,7 +13480,7 @@ paths:
                       library lists look alike, but a search can leave out a set's best file, and then
                       files of two sets can both be listed. A viewer goes through the files of its list
                       best first and lists one unless a better listed file is in its set or looks like
-                      it. The four lists go together, one entry for each file. The job records a chain
+                      it. The five lists go together, one entry for each file. The job records a chain
                       of look-alikes whole or not at all, and leaves out chains of more than 16,384
                       files and what goes beyond 4,000,000 pairs: its log says for how many files.
                     properties:
@@ -13497,17 +13509,24 @@ paths:
                           type: array
                           items:
                             type: integer
+                      censored:
+                        type: array
+                        description: How censored each file is, from 0 to 2 as in `censored` of the sets.
+                        items:
+                          type: integer
                     required:
                       - paths
                       - ranks
                       - ids
                       - lists
+                      - censored
                 required:
                   - runAt
                   - threshold
                   - sets
                   - copies
                   - matches
+                  - censored
                   - near
         '405':
           description: >-
@@ -13578,11 +13597,21 @@ paths:
                             The first file this one is a copy of, or that looks the same (a score of
                             99.95% or more, directly or through other items) and is censored as much:
                             the one asked about, or an item before this one. Left out if there is none.
+                        censored:
+                          type: integer
+                          description: >-
+                            How censored the file is by its tags as they are now, from 0 to 2 as in
+                            `censored` of the stored sets.
                       required:
                         - path
                         - score
+                        - censored
+                  censored:
+                    type: integer
+                    description: The same for the file asked about.
                 required:
                   - items
+                  - censored
         '400':
           description: >-
             `path` missing, or `threshold` not a percentage. The body is `{"error": "..."}` but is sent with `Content-Type: text/plain`.

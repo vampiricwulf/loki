@@ -22,13 +22,26 @@ export type RawSimilarSets = {
    */
   matches?: number[][];
   /**
-   * The files that look like one outside their set, four lists that go
-   * together: their paths, the numbers `lists` names them by, where each
-   * stands in the order of a set (lower is better; one order for all of
-   * them), and the numbers of the files each looks like. A pair is in one of
-   * its two files' lists. Not from older servers.
+   * For each path in `sets`, how much of the picture its tags say is covered:
+   * 0 for nothing, 1 for parts the scene itself hides, 2 for parts covered
+   * over. Not from older servers.
    */
-  near?: { paths: string[]; ids: number[]; ranks: number[]; lists: number[][] };
+  censored?: number[][];
+  /**
+   * The files that look like one outside their set, lists that go together:
+   * their paths, the numbers `lists` names them by, where each stands in the
+   * order of a set (lower is better; one order for all of them), the numbers
+   * of the files each looks like, and how censored each is (as `censored`
+   * above; not from older servers). A pair is in one of its two files' lists.
+   * Not from older servers.
+   */
+  near?: {
+    paths: string[];
+    ids: number[];
+    ranks: number[];
+    lists: number[][];
+    censored?: number[];
+  };
 };
 
 /** `near` made ready: the same files, best first, and which look alike. */
@@ -39,16 +52,25 @@ export type SimilarLinks = {
   /** `to[start[i]]` up to `to[start[i + 1]]` are what `paths[i]` looks like. */
   start: Int32Array;
   to: Int32Array;
+  /** How censored each of `paths` is, where the server said. */
+  censored?: number[];
 };
 
 export type SimilarSets = RawSimilarSets & {
   /**
-   * path -> its set's index, its place in the set, its first copy's, and the
-   * place of the first file it is a copy of or matches.
+   * path -> its set's index, its place in the set, its first copy's, the
+   * place of the first file it is a copy of or matches, and how censored it
+   * is where the server said.
    */
   byPath: Map<
     string,
-    { set: number; rank: number; first: number; match: number }
+    {
+      set: number;
+      rank: number;
+      first: number;
+      match: number;
+      censored?: number;
+    }
   >;
   /** Left out when no file looks like one outside its set. */
   links?: SimilarLinks;
@@ -107,7 +129,14 @@ function indexLinks(near: RawSimilarSets['near']): SimilarLinks | undefined {
     to[next[from]] = other;
     next[from] += 1;
   });
-  return { paths, at: new Map(paths.map((p, i) => [p, i])), start, to };
+  const levels = near.censored;
+  return {
+    paths,
+    at: new Map(paths.map((p, i) => [p, i])),
+    start,
+    to,
+    censored: levels && order.map((i) => levels[i]),
+  };
 }
 
 export function indexSimilarSets(raw: RawSimilarSets): SimilarSets {
@@ -120,10 +149,25 @@ export function indexSimilarSets(raw: RawSimilarSets): SimilarSets {
         rank,
         first: raw.copies?.[set]?.[rank] ?? rank,
         match: match[rank],
+        censored: raw.censored?.[set]?.[rank],
       })
     );
   });
   return { ...raw, byPath, links: indexLinks(raw.near) };
+}
+
+/**
+ * How censored the stored sets say `path` is, from 0 for not at all to 2.
+ * Not known for a file they don't have, or when an older server made them.
+ */
+export function censorLevel(
+  sets: SimilarSets | null | undefined,
+  path: string
+): number | undefined {
+  const inSet = sets?.byPath.get(path)?.censored;
+  if (inSet !== undefined) return inSet;
+  const at = sets?.links?.at.get(path);
+  return at === undefined ? undefined : sets?.links?.censored?.[at];
 }
 
 /**

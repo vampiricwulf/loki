@@ -122,6 +122,22 @@ func TestSimilarSetsPutTheLeastCensoredFirst(t *testing.T) {
 	if got := setsOf(t, db); !reflect.DeepEqual(got, want) {
 		t.Errorf("sets = %v, want %v", got, want)
 	}
+	// A viewer is told how censored each is, to leave some out of a slideshow.
+	view, err := SimilarSets(context.Background(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := [][]int{{0, 0, 1, 1, 2, 2}}; !reflect.DeepEqual(view.Censored, want) {
+		t.Errorf("censored = %v, want %v for %v", view.Censored, want, view.Sets)
+	}
+	levels, err := CensorLevels(context.Background(), db, []string{"plain", "clean", "steam", "gone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One that is not censored, or not there, is left out.
+	if want := map[string]int{"plain": 2, "steam": 1}; !reflect.DeepEqual(levels, want) {
+		t.Errorf("levels = %v, want %v", levels, want)
+	}
 }
 
 func TestSimilarSetsFollowRemovalsAndMoves(t *testing.T) {
@@ -217,6 +233,11 @@ func TestSimilarSetsKeepLookAlikesInOtherSets(t *testing.T) {
 	// The largest uncovered one, the other uncovered one, the covered one.
 	if want := []string{"b2.png", "a2.png", "alone.png"}; !reflect.DeepEqual(byRank, want) {
 		t.Errorf("best first, the files with a look-alike elsewhere are %v, want %v", byRank, want)
+	}
+	for i, p := range near.Paths {
+		if want := map[string]int{"alone.png": 2}[p]; near.Censored[i] != want {
+			t.Errorf("%s is censored %d, want %d", p, near.Censored[i], want)
+		}
 	}
 
 	// A file that moves keeps its pairs; one that goes takes them along.
