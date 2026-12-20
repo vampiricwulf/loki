@@ -241,9 +241,9 @@ func TestGroupSimilarIgnoresBrokenVectors(t *testing.T) {
 	items := []similarItem{
 		{path: "a.png", vec: []float32{1, 0}}, {path: "b.png", vec: []float32{nan, nan}}, {path: "c.png", vec: []float32{0, 1}},
 	}
-	sets, err := clusterSimilar(context.Background(), items, 0.98, func(int, int) {})
-	if err != nil || len(sets) != 0 {
-		t.Errorf("sets = %v, %v; want none", sets, err)
+	found, err := clusterSimilar(context.Background(), items, 0.98, func(int, int) {})
+	if err != nil || len(found.sets) != 0 || len(found.near) != 0 {
+		t.Errorf("found %v, %v; want nothing", found, err)
 	}
 }
 
@@ -344,10 +344,11 @@ func noLookAlikeIsListed(t *testing.T) {
 		}
 	}
 	const minScore = 0.98
-	sets, err := clusterSimilar(context.Background(), items, minScore, func(int, int) {})
+	found, err := clusterSimilar(context.Background(), items, minScore, func(int, int) {})
 	if err != nil {
 		t.Fatal(err)
 	}
+	sets := found.sets
 	at := map[string]int{}
 	for i, it := range items {
 		at[it.path] = i
@@ -390,6 +391,141 @@ func noLookAlikeIsListed(t *testing.T) {
 				t.Fatalf("%s and %s are both listed and look alike", items[i].path, items[k].path)
 			}
 		}
+	}
+	// What is left to the list: the pairs that look alike across groups. In
+	// chains too long to compare every pair of, none are recorded, and the
+	// run says for how many files.
+	if similarChainMost == 1 {
+		chained := 0 // every file that looks like another is in a chain
+		for i := range items {
+			for k := range items {
+				if i != k && dotf(items[i].vec, items[k].vec) >= minScore {
+					chained++
+					break
+				}
+			}
+		}
+		if len(found.near) != 0 || found.left != chained {
+			t.Fatalf("%d pairs recorded and %d files left out; want none and the %d in chains", len(found.near), found.left, chained)
+		}
+		return
+	}
+	group := map[string]int{}
+	for i, set := range sets {
+		for _, p := range set {
+			group[p] = i + 1
+		}
+	}
+	apart := func(a, b string) bool { return group[a] == 0 || group[a] != group[b] }
+	want := map[[2]string]bool{}
+	for i := range items {
+		for k := range items {
+			a, b := items[i], items[k]
+			lower := a.rank > b.rank || (a.rank == b.rank && i > k)
+			if lower && apart(a.path, b.path) && dotf(a.vec, b.vec) >= minScore {
+				want[[2]string{a.path, b.path}] = true
+			}
+		}
+	}
+	if len(want) < 20 {
+		t.Fatalf("only %d pairs look alike across groups: too few to say anything", len(want))
+	}
+	if found.left != 0 || len(found.near) != len(want) {
+		t.Fatalf("%d pairs recorded, %d files left out; want %d and none", len(found.near), found.left, len(want))
+	}
+	for _, pair := range found.near {
+		if !want[pair] {
+			t.Fatalf("recorded %v, which is no pair of look-alikes in different groups with the lower-ranked file first", pair)
+		}
+		delete(want, pair) // none twice
+	}
+}
+
+// onCircle is a direction at deg degrees in the plane of the first two axes,
+// tilted by tilt degrees towards the third.
+func onCircle(deg, tilt float64) []float32 {
+	rad := math.Pi / 180
+	return []float32{
+		float32(math.Cos(deg*rad) * math.Cos(tilt*rad)), float32(math.Sin(deg*rad) * math.Cos(tilt*rad)),
+		float32(math.Sin(tilt * rad)), 0,
+	}
+}
+
+// acrossGroups is two groups, c1 with m1 and c2 with m2, and s0 in none. m1
+// looks like m2 and like s0, and nothing else looks alike across them: two
+// steps of 10 or 11 degrees are within 98%, three are not.
+func acrossGroups() map[string][]float32 {
+	return map[string][]float32{
+		"c1.png": onCircle(0, 0), "m1.png": onCircle(10, 0), "m2.png": onCircle(21, 0), "c2.png": onCircle(31, 0),
+		"s0.png": onCircle(10, 11),
+	}
+}
+
+// nearPairs is the pairs a view records, each as the file that names the
+// other and then that other.
+func nearPairs(view media.SimilarSetsView) [][2]string {
+	pathOf := map[int]string{}
+	for i, id := range view.Near.IDs {
+		pathOf[id] = view.Near.Paths[i]
+	}
+	pairs := [][2]string{}
+	for i, list := range view.Near.Lists {
+		for _, id := range list {
+			pairs = append(pairs, [2]string{view.Near.Paths[i], pathOf[id]})
+		}
+	}
+	sort.Slice(pairs, func(a, b int) bool { return pairs[a][0]+pairs[a][1] < pairs[b][0]+pairs[b][1] })
+	return pairs
+}
+
+// Two files of different groups can look alike while neither looks like the
+// other group's best file. A search that finds both and neither best file
+// would list both, each in the other's side bar. The job records such pairs,
+// and those with a file that is in no group, for the list to go by.
+func TestGroupSimilarRecordsLookAlikesInDifferentGroups(t *testing.T) {
+	q := newFindDuplicatesQueue(t, acrossGroups())
+	runGroupSimilar(t, q)
+	sets, view := similarSets(t, q.Db)
+	if want := [][]string{{"c1.png", "m1.png"}, {"c2.png", "m2.png"}}; !reflect.DeepEqual(sets, want) {
+		t.Fatalf("sets = %v, want %v", sets, want)
+	}
+	if got, want := nearPairs(view), [][2]string{{"m2.png", "m1.png"}, {"s0.png", "m1.png"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("look-alikes across groups = %v, want %v", got, want)
+	}
+	var log string
+	for _, j := range q.Jobs {
+		log = strings.Join(j.Stdout, "\n")
+	}
+	if !strings.Contains(log, "2 pair(s)") || strings.Contains(log, "not recorded") {
+		t.Errorf("the job says:\n%s\nwant the 2 pairs, and nothing about pairs it left out", log)
+	}
+}
+
+// The pairs are recorded for a whole chain of look-alikes or not at all, the
+// shortest chains first, while a run's pairs stay within what a library can
+// hold. The job says how many files it recorded none for.
+func TestGroupSimilarRecordsNoMorePairsThanFit(t *testing.T) {
+	most := similarNearMost
+	similarNearMost = 2
+	t.Cleanup(func() { similarNearMost = most })
+	vectors := acrossGroups() // a chain of five files with two pairs
+	// And a chain of four with one pair, far from the first.
+	for name, deg := range map[string]float64{"d1.png": 0, "n1.png": 10, "n2.png": 21, "d2.png": 31} {
+		v := onCircle(deg, 0)
+		vectors[name] = []float32{0, 0, v[0], v[1]}
+	}
+	q := newFindDuplicatesQueue(t, vectors)
+	runGroupSimilar(t, q)
+	_, view := similarSets(t, q.Db)
+	if got, want := nearPairs(view), [][2]string{{"n2.png", "n1.png"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("look-alikes across groups = %v, want %v", got, want)
+	}
+	var log string
+	for _, j := range q.Jobs {
+		log = strings.Join(j.Stdout, "\n")
+	}
+	if !strings.Contains(log, "not recorded for 5 image(s)") {
+		t.Errorf("the job says:\n%s\nwant it to say that 5 images have no pairs recorded", log)
 	}
 }
 
@@ -451,10 +587,11 @@ func TestGroupSimilarFindsPairsInALibraryWhoseScansAreMuchAlike(t *testing.T) {
 	const twins = 500
 	// The scans of one model have about this much in common.
 	items := libraryLike(6000, twins, 0.67, 0.965)
-	sets, err := clusterSimilar(context.Background(), items, duplicateThresholdScore(96), func(int, int) {})
+	found, err := clusterSimilar(context.Background(), items, duplicateThresholdScore(96), func(int, int) {})
 	if err != nil {
 		t.Fatal(err)
 	}
+	sets := found.sets
 	together := 0
 	for _, set := range sets {
 		in := map[string]bool{}
@@ -474,10 +611,11 @@ func TestGroupSimilarFindsPairsInALibraryWhoseScansAreMuchAlike(t *testing.T) {
 	// Chains too long to compare every pair of give the same groups here: a
 	// pair is its whole chain, and it shares the bucket that linked it.
 	longChains(t)
-	long, err := clusterSimilar(context.Background(), items, duplicateThresholdScore(96), func(int, int) {})
+	found, err = clusterSimilar(context.Background(), items, duplicateThresholdScore(96), func(int, int) {})
 	if err != nil {
 		t.Fatal(err)
 	}
+	long := found.sets
 	for _, s := range [][][]string{sets, long} {
 		sort.Slice(s, func(a, b int) bool { return s[a][0] < s[b][0] })
 	}

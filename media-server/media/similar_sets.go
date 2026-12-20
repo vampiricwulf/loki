@@ -3,9 +3,12 @@ package media
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,6 +30,9 @@ type SimilarRun struct {
 	Looks [][]int
 	// Blanks are the vectors of images the scan saw nothing in.
 	Blanks [][]float32
+	// Near has the pairs of files that look alike without being in one set:
+	// the two are in different sets, or one of them is in none.
+	Near [][2]string
 }
 
 // SimilarSetsView is what the viewer loads.
@@ -43,6 +49,27 @@ type SimilarSetsView struct {
 	// is none before it. A copy whose scan is out of date isn't one of them, so
 	// a reader that hides matches hides the files of Copies too.
 	Matches [][]int `json:"matches"`
+	// Near is for a list that has only some of the library's files.
+	Near SimilarNear `json:"near"`
+}
+
+// SimilarNear is the files that look like a file outside their set, or like
+// one while in no set themselves. A set forms around its best file, so in the
+// whole library no two listed files look alike. A search can leave out a
+// set's best file, and then files of two sets can both be listed and look
+// alike: with this a viewer can list one of the two.
+//
+// The four lists go together, one entry for each file.
+type SimilarNear struct {
+	Paths []string `json:"paths"`
+	// Ranks orders the files as a set orders its own, a lower number for the
+	// better file. Only the order counts, and it is today's, not the run's.
+	Ranks []int `json:"ranks"`
+	// IDs are the numbers Lists names files by.
+	IDs []int `json:"ids"`
+	// Lists has the files each one looks like. A pair is in one of its two
+	// files' lists. A number that isn't in IDs is of a file that has gone.
+	Lists [][]int `json:"lists"`
 }
 
 func initSimilarSchema(db *sql.DB) error {
@@ -69,6 +96,14 @@ func initSimilarSchema(db *sql.DB) error {
 	}
 	// A table from before looks were recorded. 0 is "not known".
 	_, _ = db.Exec(`ALTER TABLE similar_member ADD COLUMN look INTEGER NOT NULL DEFAULT 0`)
+	// And from before look-alikes in other sets were (SimilarRun.Near). A file
+	// that has one gets a number, near_id, and near is the numbers of those it
+	// looks like, as JSON: a pair is with one of its two files. Such a file
+	// that is in no set has a row with a set_id of its own; a set of one is no
+	// set to any reader. Being columns here, they follow a file that moves and
+	// go with one that is removed, like its place in a set.
+	_, _ = db.Exec(`ALTER TABLE similar_member ADD COLUMN near_id INTEGER NOT NULL DEFAULT 0`)
+	_, _ = db.Exec(`ALTER TABLE similar_member ADD COLUMN near TEXT NOT NULL DEFAULT '[]'`)
 	return nil
 }
 
@@ -84,20 +119,47 @@ func ReplaceSimilarSets(ctx context.Context, db *sql.DB, run SimilarRun) error {
 			return err
 		}
 	}
-	member, err := tx.PrepareContext(ctx, `INSERT INTO similar_member (media_path, set_id, look) VALUES (?, ?, ?)`)
+	// Each file of a pair gets a number, and the first of the two the list.
+	nearID := map[string]int{}
+	near := map[string][]string{}
+	for _, pair := range run.Near {
+		for _, p := range pair {
+			if nearID[p] == 0 {
+				nearID[p] = len(nearID) + 1
+			}
+		}
+		near[pair[0]] = append(near[pair[0]], strconv.Itoa(nearID[pair[1]]))
+	}
+	member, err := tx.PrepareContext(ctx, `INSERT INTO similar_member (media_path, set_id, look, near_id, near) VALUES (?, ?, ?, ?, ?)`)
 	if err != nil {
 		return err
 	}
 	defer member.Close()
+	add := func(p string, set, look int) error {
+		_, err := member.ExecContext(ctx, p, set, look, nearID[p], "["+strings.Join(near[p], ",")+"]")
+		delete(nearID, p)
+		return err
+	}
 	for i, set := range run.Sets {
 		for at, p := range set {
 			look := 0
 			if i < len(run.Looks) && at < len(run.Looks[i]) {
 				look = run.Looks[i][at]
 			}
-			if _, err := member.ExecContext(ctx, p, i+1, look); err != nil {
+			if err := add(p, i+1, look); err != nil {
 				return err
 			}
+		}
+	}
+	// What is left has a look-alike and is in no set.
+	alone := make([]string, 0, len(nearID))
+	for p := range nearID {
+		alone = append(alone, p)
+	}
+	sort.Strings(alone)
+	for i, p := range alone {
+		if err := add(p, len(run.Sets)+1+i, 0); err != nil {
+			return err
 		}
 	}
 	for _, v := range run.Blanks {
@@ -182,15 +244,18 @@ const similarSetsSQL = `SELECT s.set_id, s.media_path, COALESCE(m.hash, ''), COA
 	ORDER BY s.set_id, COALESCE(c.level, 0), COALESCE(m.width, 0) * COALESCE(m.height, 0) DESC,
 		COALESCE(m.size, 0) DESC, LENGTH(s.media_path), s.media_path`
 
+// similarBestFirstSQL is the order similarSetsSQL puts a set in, for files of
+// any sets: the two have to agree. m is media, and c is censorLevelSQL.
+const similarBestFirstSQL = `COALESCE(c.level, 0), COALESCE(m.width, 0) * COALESCE(m.height, 0) DESC,
+		COALESCE(m.size, 0) DESC, LENGTH(m.path), m.path`
+
 // SimilarRanks gives every file its place in the order similarSetsSQL puts a
-// set in, the best file first: the two ORDER BYs have to agree. The job forms
-// each set around the file that will stand for it, so it has to know that
-// order before there are sets.
+// set in, the best file first. The job forms each set around the file that
+// will stand for it, so it has to know that order before there are sets.
 func SimilarRanks(ctx context.Context, db *sql.DB) (map[string]int, error) {
 	rows, err := db.QueryContext(ctx, `SELECT m.path FROM media m
 	LEFT JOIN (`+censorLevelSQL+`) c ON c.media_path = m.path
-	ORDER BY COALESCE(c.level, 0), COALESCE(m.width, 0) * COALESCE(m.height, 0) DESC,
-		COALESCE(m.size, 0) DESC, LENGTH(m.path), m.path`)
+	ORDER BY `+similarBestFirstSQL)
 	if err != nil {
 		return nil, err
 	}
@@ -206,14 +271,44 @@ func SimilarRanks(ctx context.Context, db *sql.DB) (map[string]int, error) {
 	return ranks, rows.Err()
 }
 
+// similarNear reads the files that have a look-alike outside their set.
+func similarNear(ctx context.Context, db *sql.DB, near *SimilarNear) error {
+	rows, err := db.QueryContext(ctx, `SELECT m.path, s.near_id, s.near FROM similar_member s
+	JOIN media m ON m.path = s.media_path
+	LEFT JOIN (`+censorLevelSQL+`) c ON c.media_path = m.path
+	WHERE s.near_id > 0 ORDER BY `+similarBestFirstSQL)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p, text string
+		var id int
+		if err := rows.Scan(&p, &id, &text); err != nil {
+			return err
+		}
+		list := []int{}
+		if err := json.Unmarshal([]byte(text), &list); err != nil {
+			return fmt.Errorf("the look-alikes of %s: %w", p, err)
+		}
+		near.Ranks = append(near.Ranks, len(near.Paths))
+		near.Paths, near.IDs, near.Lists = append(near.Paths, p), append(near.IDs, id), append(near.Lists, list)
+	}
+	return rows.Err()
+}
+
 // SimilarSets returns every set that still has two files or more.
 func SimilarSets(ctx context.Context, db *sql.DB) (SimilarSetsView, error) {
-	view := SimilarSetsView{Sets: [][]string{}, Copies: [][]int{}, Matches: [][]int{}}
+	view := SimilarSetsView{Sets: [][]string{}, Copies: [][]int{}, Matches: [][]int{},
+		Near: SimilarNear{Paths: []string{}, Ranks: []int{}, IDs: []int{}, Lists: [][]int{}}}
 	err := db.QueryRowContext(ctx, `SELECT threshold, run_at FROM similar_state`).Scan(&view.Threshold, &view.RunAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return view, nil
 	}
 	if err != nil {
+		return view, err
+	}
+	if err := similarNear(ctx, db, &view.Near); err != nil {
 		return view, err
 	}
 	rows, err := db.QueryContext(ctx, similarSetsSQL)

@@ -66,6 +66,11 @@ const (
 // tests.
 var similarChainMost = 16384
 
+// similarNearMost is how many pairs of look-alikes in different groups a run
+// records. A library holds them and a viewer loads them all, and there is no
+// telling how many a low percentage gives. A variable for the tests.
+var similarNearMost = 4_000_000
+
 var groupSimilarOptions = []TaskOption{
 	{Name: "threshold", Label: "Similarity (%)", Type: "number",
 		Description: "Images at least this similar become one library item in the viewer, from 80 to 100. Empty: the percentage of the last run, or 98 the first time"},
@@ -140,12 +145,13 @@ func groupSimilar(ctx context.Context, j *jobqueue.Job, q *jobqueue.Queue, say f
 	if n := total - len(items); n > 0 {
 		say("Left out %d image(s) the visual scan saw nothing in, such as transparent ones", n)
 	}
-	run.Sets, err = clusterSimilar(ctx, items, duplicateThresholdScore(pct), func(done, of int) {
+	found, err := clusterSimilar(ctx, items, duplicateThresholdScore(pct), func(done, of int) {
 		_ = q.SetJobProgress(j.ID, done, of)
 	})
 	if err != nil {
 		return err
 	}
+	run.Sets, run.Near = found.sets, found.near
 	run.Looks = looksInSets(run.Sets, items)
 	if err := media.ReplaceSimilarSets(ctx, q.Db, run); err != nil {
 		return err
@@ -160,6 +166,10 @@ func groupSimilar(ctx context.Context, j *jobqueue.Job, q *jobqueue.Queue, say f
 		}
 	}
 	say("Done: %d image(s) compared, %d of them in %d group(s); %d look the same as another in their group", len(items), files, len(run.Sets), same)
+	say("%d pair(s) of images look alike across groups: recorded, so that a search lists one of the two", len(run.Near))
+	if found.left > 0 {
+		say("Such pairs are not recorded for %d image(s), whose chains of look-alikes are too long or have too many pairs: a search can list two of them that look alike. A higher percentage makes the chains shorter", found.left)
+	}
 	stream.Broadcast(stream.Message{Type: "similar-sets-updated", Msg: "{}"})
 	return nil
 }
@@ -310,14 +320,15 @@ func isBlank(vec []float32, blanks [][]float32) bool {
 // are similar and share a bucket, and the taking happens within each chain of
 // links. In a chain of up to similarChainMost files every pair is compared;
 // the files of longer ones go through the buckets again (groupLongChains).
-func clusterSimilar(ctx context.Context, items []similarItem, minScore float32, progress func(done, of int)) ([][]string, error) {
+func clusterSimilar(ctx context.Context, items []similarItem, minScore float32, progress func(done, of int)) (similarFound, error) {
+	var found similarFound
 	if len(items) < 2 {
-		return nil, ctx.Err()
+		return found, ctx.Err()
 	}
 	hashing := newSimilarHashing(items, minScore)
 	chains, err := hashing.chains(ctx, items, minScore, progress)
 	if err != nil {
-		return nil, err
+		return found, err
 	}
 	best := func(chain []int32) {
 		sort.Slice(chain, func(a, b int) bool {
@@ -328,15 +339,18 @@ func clusterSimilar(ctx context.Context, items []similarItem, minScore float32, 
 	var sets [][]string
 	var long []int32
 	var like []bool
+	var apart [][]int32                 // the chains that aren't one group, best file first
+	around := make([]int32, len(items)) // the file each one's group formed around
 	for _, chain := range chains {
 		if len(chain) > similarChainMost {
 			long = append(long, chain...)
 			continue
 		}
 		best(chain)
+		whole, groups := append([]int32(nil), chain...), 0
 		for len(chain) > 1 {
 			if err := ctx.Err(); err != nil {
-				return nil, err
+				return found, err
 			}
 			first, rest := items[chain[0]], chain[1:]
 			like = append(like[:0], make([]bool, len(rest))...)
@@ -352,10 +366,13 @@ func clusterSimilar(ctx context.Context, items []similarItem, minScore float32, 
 				parallelRange(len(rest), scan)
 			}
 			set := []string{first.path}
+			around[chain[0]] = chain[0]
+			groups++
 			left := rest[:0]
 			for k, u := range rest {
 				if like[k] {
 					set = append(set, items[u].path)
+					around[u] = chain[0]
 				} else {
 					left = append(left, u)
 				}
@@ -365,16 +382,132 @@ func clusterSimilar(ctx context.Context, items []similarItem, minScore float32, 
 			}
 			chain = left
 		}
+		if len(chain) == 1 {
+			around[chain[0]] = chain[0]
+			groups++
+		}
+		if groups > 1 {
+			apart = append(apart, whole)
+		}
 	}
 	if len(long) > 0 {
 		best(long)
 		more, err := hashing.groupLongChains(ctx, items, long, minScore, progress)
 		if err != nil {
-			return nil, err
+			return found, err
 		}
 		sets = append(sets, more...)
 	}
-	return sets, nil
+	found.sets, found.left = sets, len(long)
+	near, left, err := similarNear(ctx, items, apart, around, minScore)
+	if err != nil {
+		return found, err
+	}
+	found.left += left
+	for _, pair := range near {
+		found.near = append(found.near, [2]string{items[pair[0]].path, items[pair[1]].path})
+	}
+	return found, nil
+}
+
+// similarFound is what clusterSimilar makes of the items.
+type similarFound struct {
+	sets [][]string
+	// near has the pairs of files that look alike and are in different groups,
+	// or one of them in none: the lower-ranked file first. The whole library
+	// never lists both, as one of them is behind its group's best file or the
+	// other one is. A search can find both and not that best file; the list
+	// goes by these pairs then.
+	near [][2]string
+	// left is how many files are in chains of look-alikes whose pairs are not
+	// in near, too long or with too many pairs.
+	left int
+}
+
+// similarNear finds the pairs for similarFound.near in chains, each of them
+// best file first, as indexes into items, and how many files the chains it
+// records none for have. around is the file each item's group formed around,
+// itself for a file in no group.
+//
+// A chain's pairs are all recorded or none of them: a list that knows some of
+// a file's look-alikes hides some of what it should and looks finished. The
+// shortest chains go first, while similarNearMost isn't passed.
+func similarNear(ctx context.Context, items []similarItem, chains [][]int32, around []int32, minScore float32) (near [][2]int32, left int, err error) {
+	type row struct{ chain, at int32 }
+	var rows []row
+	for c, files := range chains {
+		for at := 1; at < len(files); at++ {
+			rows = append(rows, row{int32(c), int32(at)})
+		}
+	}
+	pairs := make([]atomic.Int64, len(chains))
+	// each calls fn with every pair of look-alikes in different groups of the
+	// chains it is to look at: the lower-ranked file, then the other.
+	each := func(look func(chain int32) bool, fn func(worker int, chain int32, lower, better int32)) {
+		var next atomic.Int64
+		var wg sync.WaitGroup
+		for w := 0; w < runtime.NumCPU(); w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for ctx.Err() == nil {
+					lo := int(next.Add(similarBucketsAtOnce)) - similarBucketsAtOnce
+					if lo >= len(rows) {
+						return
+					}
+					for _, r := range rows[lo:min(lo+similarBucketsAtOnce, len(rows))] {
+						if !look(r.chain) {
+							continue
+						}
+						files := chains[r.chain]
+						x := files[r.at]
+						for _, y := range files[:r.at] {
+							// Not "less than": a broken vector's NaN matches nothing.
+							if around[x] != around[y] && dotf(items[x].vec, items[y].vec) >= minScore {
+								fn(w, r.chain, x, y)
+							}
+						}
+					}
+				}
+			}()
+		}
+		wg.Wait()
+	}
+	// Count first. A chain with more pairs than a run records needs no end.
+	each(func(c int32) bool { return pairs[c].Load() <= int64(similarNearMost) },
+		func(_ int, c int32, _, _ int32) { pairs[c].Add(1) })
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
+	order := make([]int, len(chains))
+	for c := range order {
+		order[c] = c
+	}
+	sort.SliceStable(order, func(a, b int) bool { return len(chains[order[a]]) < len(chains[order[b]]) })
+	record := make([]bool, len(chains))
+	room := int64(similarNearMost)
+	for _, c := range order {
+		if n := pairs[c].Load(); n <= room {
+			record[c] = true
+			room -= n
+		} else {
+			left += len(chains[c])
+		}
+	}
+	found := make([][][2]int32, runtime.NumCPU())
+	each(func(c int32) bool { return record[c] },
+		func(w int, _ int32, lower, better int32) { found[w] = append(found[w], [2]int32{lower, better}) })
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
+	for _, of := range found {
+		near = append(near, of...)
+	}
+	// In the items' order, whichever goroutine found a pair.
+	sort.Slice(near, func(a, b int) bool {
+		return near[a][0] < near[b][0] || (near[a][0] == near[b][0] && near[a][1] < near[b][1])
+	})
+	return near, left, nil
 }
 
 // similarHashing is the tables one run hashes its items into. Every walk

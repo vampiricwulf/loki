@@ -3,6 +3,7 @@ import { useSelector } from '@xstate/react';
 import { FileTypes, getFileType } from '../../../file-types';
 import { GlobalStateContext } from '../../state';
 import { mediaServerBase } from '../../platform';
+import { lookAlikes } from '../../similar-sets';
 import { Image } from '../media-viewers/image';
 import { Video } from '../media-viewers/video';
 import { barWindow, withoutCopies } from './similar-bar-items';
@@ -65,13 +66,17 @@ export default function SimilarBar({ opened, covered = false }: Props) {
   // A video's scan is one frame of it, which says too little.
   const applies = side !== 'off' && getFileType(opened) === FileTypes.Image;
 
-  const stored = useMemo(() => {
-    const set = applies ? sets?.byPath.get(opened)?.set : undefined;
-    // A set made with a lower percentage has files this one rules out.
-    return sets && set !== undefined && threshold <= sets.threshold
-      ? sets.sets[set]
-      : [];
-  }, [applies, opened, sets, threshold]);
+  const stored = useMemo(
+    // A set made with a lower percentage has files this one rules out, and
+    // so have the files stored as looking like this one outside its set.
+    // Those are here as well as in the server's answer, which stops at its
+    // nearest hundred: a file the list put behind this one must show.
+    () =>
+      applies && sets && threshold <= sets.threshold
+        ? lookAlikes(sets, opened)
+        : [],
+    [applies, opened, sets, threshold]
+  );
 
   useEffect(() => {
     // Without the large image, the selected item is what everything acts on.

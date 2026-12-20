@@ -27,25 +27,36 @@ import SimilarSetsLoader from '../renderer/components/layout/similar-sets-loader
 test.each([
   ['text', (v: unknown) => JSON.stringify(v)],
   ['lists', (v: unknown) => v],
-])('sets, copies and matches arrive as lists from %s', async (_, as) => {
-  mockSend.mockClear();
-  mockInvoke.mockResolvedValue({
-    runAt: 1,
-    threshold: 98,
-    sets: as([['a', 'b', 'c']]),
-    copies: as([[0, 0, 2]]),
-    matches: as([[0, 1, 0]]),
-  });
-  render(<SimilarSetsLoader />);
-  await act(() => Promise.resolve());
-  expect(mockSend).toHaveBeenCalledWith({
-    type: 'SIMILAR_SETS_LOADED',
-    data: {
+])(
+  'sets, copies, matches and look-alikes elsewhere arrive as lists from %s',
+  async (_, as) => {
+    mockSend.mockClear();
+    const near = {
+      paths: ['c', 'd'],
+      ids: [1, 2],
+      ranks: [1, 2],
+      lists: [[2], []],
+    };
+    mockInvoke.mockResolvedValue({
       runAt: 1,
       threshold: 98,
-      sets: [['a', 'b', 'c']],
-      copies: [[0, 0, 2]],
-      matches: [[0, 1, 0]],
-    },
-  });
-});
+      sets: as([['a', 'b', 'c']]),
+      copies: as([[0, 0, 2]]),
+      matches: as([[0, 1, 0]]),
+      near: as(near),
+    });
+    render(<SimilarSetsLoader />);
+    await act(() => Promise.resolve());
+    expect(mockSend).toHaveBeenCalledWith({
+      type: 'SIMILAR_SETS_LOADED',
+      data: {
+        runAt: 1,
+        threshold: 98,
+        sets: [['a', 'b', 'c']],
+        copies: [[0, 0, 2]],
+        matches: [[0, 1, 0]],
+        near,
+      },
+    });
+  }
+);

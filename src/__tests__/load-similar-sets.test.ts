@@ -50,8 +50,11 @@ const load = async () => {
     sets: JSON.parse(answer.sets),
     copies: JSON.parse(answer.copies),
     matches: JSON.parse(answer.matches),
+    near: JSON.parse(answer.near),
   };
 };
+
+const noNear = { paths: [], ids: [], ranks: [], lists: [] };
 
 test('a library the job never ran on has no sets', async () => {
   expect(await load()).toEqual({
@@ -60,6 +63,7 @@ test('a library the job never ran on has no sets', async () => {
     sets: [],
     copies: [],
     matches: [],
+    near: noNear,
   });
   await tables();
   expect(await load()).toEqual({
@@ -68,6 +72,7 @@ test('a library the job never ran on has no sets', async () => {
     sets: [],
     copies: [],
     matches: [],
+    near: noNear,
   });
 });
 
@@ -206,7 +211,7 @@ test('each set lists the most pixels first, then the bigger file, then the short
     [0, 1, 2],
   ]);
   expect(matches).toEqual(copies);
-  expect(rest).toEqual({ runAt: 1700000000, threshold: 98 });
+  expect(rest).toEqual({ runAt: 1700000000, threshold: 98, near: noNear });
   expect(sets).toHaveLength(2);
   expect(sets).toEqual(
     expect.arrayContaining([
@@ -251,4 +256,72 @@ test('a file no longer in the library leaves its set, and a set of one is none',
   await add('b', 2);
   await add('gone-too', 2, null);
   expect((await load()).sets).toEqual([['a', 'a2']]);
+});
+
+const NEAR = `, look INTEGER NOT NULL DEFAULT 0,
+  near_id INTEGER NOT NULL DEFAULT 0, near TEXT NOT NULL DEFAULT '[]'`;
+
+test('files that look like one outside their set come with their place in the order of a set', async () => {
+  await tables(NEAR);
+  await db.run("INSERT INTO similar_state VALUES (1, 'm', 98, 1)");
+  await add('a1', 1);
+  await add('a2', 1, [20, 10, 1]);
+  await add('b1', 2);
+  await add('b2', 2, [10, 10, 2]);
+  // In no set: a set of one is none.
+  await add('alone', 3, [30, 10, 1]);
+  await add('gone', 4, null);
+  await db.run(
+    "INSERT INTO media_tag_by_category VALUES ('alone', 'bar censor', 'Suggested')"
+  );
+  const near: [string, number, string][] = [
+    ['a2', 1, '[2]'],
+    ['b2', 2, '[]'],
+    ['alone', 3, '[1,2,9]'],
+    ['gone', 4, '[1]'],
+  ];
+  await Promise.all(
+    near.map(([path, id, list]) =>
+      db.run(
+        'UPDATE similar_member SET near_id = ?, near = ? WHERE media_path = ?',
+        [id, list, path]
+      )
+    )
+  );
+  const answer = await load();
+  expect(answer.sets).toEqual([
+    ['a2', 'a1'],
+    ['b2', 'b1'],
+  ]);
+  const found = answer.near as {
+    paths: string[];
+    ids: number[];
+    ranks: number[];
+    lists: number[][];
+  };
+  const rows = found.paths
+    .map((path, i) => ({
+      path,
+      id: found.ids[i],
+      rank: found.ranks[i],
+      list: found.lists[i],
+    }))
+    .sort((a, b) => a.rank - b.rank);
+  // The larger one, then the heavier one, then the covered one. A file that
+  // is no longer in the library is left out; its number stays in the lists.
+  expect(rows.map(({ path, id, list }) => ({ path, id, list }))).toEqual([
+    { path: 'a2', id: 1, list: [2] },
+    { path: 'b2', id: 2, list: [] },
+    { path: 'alone', id: 3, list: [1, 2, 9] },
+  ]);
+});
+
+test('a library whose sets were stored before look-alikes in other sets has none', async () => {
+  await tables();
+  await db.run("INSERT INTO similar_state VALUES (1, 'm', 98, 1)");
+  await add('a', 1);
+  await add('b', 1);
+  const answer = await load();
+  expect(answer.sets).toEqual([['a', 'b']]);
+  expect(answer.near).toEqual(noNear);
 });

@@ -84,6 +84,26 @@ test('the stored set is there at once, the lookup adds to it once the user rests
   expect(filesSent().pop()).toEqual(['c.png', 'a.png', 'b.png']);
 });
 
+// The list puts a file behind one it looks like, in its set or not, and the
+// lookup stops at its nearest hundred: the stored ones have to stay.
+test('files stored as look-alikes outside the set are there too, whatever the lookup finds', async () => {
+  mockContext.similarSets = indexSimilarSets({
+    runAt: 1,
+    threshold: 98,
+    sets: [['a.png', 'b.png']],
+    near: {
+      paths: ['b.png', 'x.png'],
+      ids: [1, 2],
+      ranks: [1, 2],
+      lists: [[2], []],
+    },
+  });
+  render(<SimilarBar opened="b.png" />);
+  expect(filesSent()).toEqual([['a.png', 'b.png', 'x.png']]);
+  await wait(1000);
+  expect(filesSent().pop()).toEqual(['c.png', 'a.png', 'b.png', 'x.png']);
+});
+
 test('exact copies are left out, unless the setting is off', async () => {
   mockContext.settings = { ...mockContext.settings, similarHide: 'copies' };
   mockContext.similarSets = indexSimilarSets({

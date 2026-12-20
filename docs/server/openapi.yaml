@@ -13460,12 +13460,55 @@ paths:
                       type: array
                       items:
                         type: integer
+                  near:
+                    type: object
+                    description: >-
+                      The files that look like a file outside their set, or like one while in no set
+                      themselves: at least the run's percentage similar. No two files that the whole
+                      library lists look alike, but a search can leave out a set's best file, and then
+                      files of two sets can both be listed. A viewer goes through the files of its list
+                      best first and lists one unless a better listed file is in its set or looks like
+                      it. The four lists go together, one entry for each file. The job records a chain
+                      of look-alikes whole or not at all, and leaves out chains of more than 16,384
+                      files and what goes beyond 4,000,000 pairs: its log says for how many files.
+                    properties:
+                      paths:
+                        type: array
+                        items:
+                          type: string
+                      ranks:
+                        type: array
+                        description: >-
+                          Where each file stands in the order of a set, a lower number for the better
+                          file. Only the order counts, and it is one order for all of them.
+                        items:
+                          type: integer
+                      ids:
+                        type: array
+                        description: The numbers `lists` names the files by.
+                        items:
+                          type: integer
+                      lists:
+                        type: array
+                        description: >-
+                          The files each one looks like. A pair is in the list of one of its two
+                          files. A number that is not in `ids` is of a file that has left the library.
+                        items:
+                          type: array
+                          items:
+                            type: integer
+                    required:
+                      - paths
+                      - ranks
+                      - ids
+                      - lists
                 required:
                   - runAt
                   - threshold
                   - sets
                   - copies
                   - matches
+                  - near
         '405':
           description: >-
             Method other than GET. The body is `{"error": "..."}` but is sent with `Content-Type: text/plain`.
@@ -20005,8 +20048,9 @@ tags:
       `group-similar` task rebuilds them all on every run. Each set is a star around its best file,
       the one that comes first in it: every other file of the set is at least the run's percentage
       similar to that one, and no two sets' best files are that similar to each other. A path is in
-      at most one set. Nothing is merged, deleted or put up for review: for that, see Duplicate
-      Candidates.
+      at most one set. Files of different sets can still be that similar to each other; the job
+      records those pairs too (`near`), for a list that has only some of the library's files.
+      Nothing is merged, deleted or put up for review: for that, see Duplicate Candidates.
   - name: Duplicate Candidates
     description: >-
       A *duplicate group* is a cluster of media whose visual embeddings are at least a threshold

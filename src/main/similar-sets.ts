@@ -72,10 +72,40 @@ FROM (
   WINDOW running AS (PARTITION BY set_id ORDER BY place)
 ) WHERE place = files AND files > 1`;
 
+// The files that look like one outside their set, as one JSON text: their
+// paths, the numbers the job gave them, each one's place among them in the
+// order of a set (lower is better), and the numbers of the files each looks
+// like. media-server/media/similar_sets.go's SimilarNear says what it is for.
+// A file in no set has a row with a set of its own, which the query above
+// drops as a set of one.
+const NEAR_SQL = `SELECT json_object('paths', json_group_array(path),
+  'ids', json_group_array(id), 'ranks', json_group_array(place),
+  'lists', json_group_array(json(near))) AS near
+FROM (SELECT s.media_path AS path, s.near_id AS id,
+    CASE WHEN json_valid(s.near) THEN s.near ELSE '[]' END AS near,
+    ROW_NUMBER() OVER (ORDER BY COALESCE(c.level, 0),
+      COALESCE(m.width, 0) * COALESCE(m.height, 0) DESC,
+      COALESCE(m.size, 0) DESC, LENGTH(s.media_path), s.media_path) AS place
+  FROM similar_member s JOIN media m ON m.path = s.media_path
+  LEFT JOIN (${CENSOR_LEVEL_SQL}) c ON c.media_path = s.media_path
+  WHERE s.near_id > 0)`;
+
+const NO_NEAR = '{"paths":[],"ids":[],"ranks":[],"lists":[]}';
+
+/** NEAR_SQL's answer, or none for a table from before the job recorded it. */
+const loadNear = async (db: Connection): Promise<string> => {
+  const columns = await db.get(
+    `SELECT COUNT(*) AS n FROM pragma_table_info('similar_member')
+     WHERE name IN ('near_id', 'near')`
+  );
+  if (columns?.n !== 2) return NO_NEAR;
+  return (await db.get(NEAR_SQL))?.near ?? NO_NEAR;
+};
+
 /**
  * The sets of near-identical images the media server's group-similar job
  * stored, or none: the job may never have run, and the tables may be missing.
- * `sets`, `copies` and `matches` are JSON text.
+ * `sets`, `copies`, `matches` and `near` are JSON text.
  */
 export const loadSimilarSets = (db: Connection) => async () => {
   const none = {
@@ -84,6 +114,7 @@ export const loadSimilarSets = (db: Connection) => async () => {
     sets: '[]',
     copies: '[]',
     matches: '[]',
+    near: NO_NEAR,
   };
   const tables = await db.get(
     `SELECT COUNT(*) AS n FROM sqlite_master
@@ -108,5 +139,6 @@ export const loadSimilarSets = (db: Connection) => async () => {
     sets: row?.sets ?? '[]',
     copies: row?.copies ?? '[]',
     matches: row?.matches ?? '[]',
+    near: await loadNear(db),
   };
 };

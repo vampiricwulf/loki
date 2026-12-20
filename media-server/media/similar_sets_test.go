@@ -149,6 +149,100 @@ func TestSimilarSetsFollowRemovalsAndMoves(t *testing.T) {
 	}
 }
 
+// pairsOf is the pairs of look-alikes in different sets that a view has: the
+// file that names the other, then that other.
+func pairsOf(t *testing.T, db *sql.DB) ([][2]string, SimilarNear) {
+	t.Helper()
+	v, err := SimilarSets(context.Background(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	near := v.Near
+	if len(near.IDs) != len(near.Paths) || len(near.Ranks) != len(near.Paths) || len(near.Lists) != len(near.Paths) {
+		t.Fatalf("near = %+v: its lists differ in length", near)
+	}
+	pathOf := map[int]string{}
+	for i, id := range near.IDs {
+		pathOf[id] = near.Paths[i]
+	}
+	pairs := [][2]string{}
+	for i, list := range near.Lists {
+		for _, id := range list {
+			if other, ok := pathOf[id]; ok {
+				pairs = append(pairs, [2]string{near.Paths[i], other})
+			}
+		}
+	}
+	sort.Slice(pairs, func(a, b int) bool { return pairs[a][0]+pairs[a][1] < pairs[b][0]+pairs[b][1] })
+	return pairs, near
+}
+
+// A run hands over the pairs of files that look alike and are in different
+// sets, or in none. A viewer gets them back, with where each of those files
+// stands in the order that puts a set's best file first: it lists the better
+// file of a pair, as it does within a set.
+func TestSimilarSetsKeepLookAlikesInOtherSets(t *testing.T) {
+	db := similarDB(t, []string{"a1.png", "a2.png"}, []string{"b1.png", "b2.png"})
+	ctx := context.Background()
+	for _, stmt := range []string{
+		`INSERT INTO media (path) VALUES ('alone.png'), ('other.png')`,
+		`UPDATE media SET width = 10, height = 10, size = 5`,
+		`UPDATE media SET width = 20 WHERE path IN ('alone.png', 'b2.png')`,
+		`INSERT INTO media_tag_by_category (media_path, tag_label, category_label) VALUES ('alone.png', 'bar censor', 'Suggested')`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := SimilarRun{Model: "m", Threshold: 98,
+		Sets: [][]string{{"a1.png", "a2.png"}, {"b1.png", "b2.png"}},
+		Near: [][2]string{{"a2.png", "b2.png"}, {"alone.png", "b2.png"}, {"alone.png", "a2.png"}},
+	}
+	if err := ReplaceSimilarSets(ctx, db, run); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := setsOf(t, db), [][]string{{"a1.png", "a2.png"}, {"b2.png", "b1.png"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("sets = %v, want %v: a file in no set is in none", got, want)
+	}
+	pairs, near := pairsOf(t, db)
+	if want := [][2]string{{"a2.png", "b2.png"}, {"alone.png", "a2.png"}, {"alone.png", "b2.png"}}; !reflect.DeepEqual(pairs, want) {
+		t.Errorf("pairs = %v, want %v", pairs, want)
+	}
+	byRank := append([]string(nil), near.Paths...)
+	rank := map[string]int{}
+	for i, p := range near.Paths {
+		rank[p] = near.Ranks[i]
+	}
+	sort.Slice(byRank, func(a, b int) bool { return rank[byRank[a]] < rank[byRank[b]] })
+	// The largest uncovered one, the other uncovered one, the covered one.
+	if want := []string{"b2.png", "a2.png", "alone.png"}; !reflect.DeepEqual(byRank, want) {
+		t.Errorf("best first, the files with a look-alike elsewhere are %v, want %v", byRank, want)
+	}
+
+	// A file that moves keeps its pairs; one that goes takes them along.
+	if _, err := MovePath(ctx, db, "a2.png", "moved.png", MoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RemoveItemsFromDB(ctx, db, []string{"b2.png"}); err != nil {
+		t.Fatal(err)
+	}
+	if pairs, _ := pairsOf(t, db); !reflect.DeepEqual(pairs, [][2]string{{"alone.png", "moved.png"}}) {
+		t.Errorf("after a move and a removal the pairs are %v, want alone.png with moved.png", pairs)
+	}
+	// The next run starts over.
+	run.Near = nil
+	if err := ReplaceSimilarSets(ctx, db, run); err != nil {
+		t.Fatal(err)
+	}
+	var rows int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM similar_member`).Scan(&rows); err != nil || rows != 4 {
+		t.Errorf("%d rows after a run without pairs (%v), want the 4 files of its sets", rows, err)
+	}
+	if pairs, near := pairsOf(t, db); len(pairs) != 0 || len(near.Paths) != 0 {
+		t.Errorf("after a run without pairs there are %v among %v", pairs, near.Paths)
+	}
+}
+
 func TestSimilarSetsBeforeTheFirstRun(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
@@ -162,6 +256,10 @@ func TestSimilarSetsBeforeTheFirstRun(t *testing.T) {
 	v, err := SimilarSets(context.Background(), db)
 	if err != nil || v.RunAt != 0 || v.Sets == nil || len(v.Sets) != 0 {
 		t.Errorf("view = %+v, %v", v, err)
+	}
+	// A reader gets empty lists, not null.
+	if n := v.Near; n.Paths == nil || n.IDs == nil || n.Ranks == nil || n.Lists == nil {
+		t.Errorf("near = %+v, want empty lists", n)
 	}
 }
 

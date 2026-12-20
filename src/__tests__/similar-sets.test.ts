@@ -1,4 +1,8 @@
-import { collapseSimilar, indexSimilarSets } from '../renderer/similar-sets';
+import {
+  collapseSimilar,
+  indexSimilarSets,
+  lookAlikes,
+} from '../renderer/similar-sets';
 import {
   fullView,
   libraryView,
@@ -124,5 +128,297 @@ describe('libraryView with similar sets', () => {
     expect(viewIndexOf(c, 'mid.png')).toBe(0);
     expect(viewIndexOf(c, 'small.png')).toBe(0); // deleted, its set is listed
     expect(viewIndexOf(c, 'gone.png')).toBe(-1);
+  });
+});
+
+// Two files of different sets can look alike while neither looks like the
+// other set's best file. The whole library lists neither: both are behind
+// their set's best file. A search without those would list both.
+describe('look-alikes in other sets', () => {
+  // a2 looks like b2 and like lone.png, which is in no set. Best first they
+  // are a2, b2, lone: only the order of the ranks counts.
+  const linked = indexSimilarSets({
+    runAt: 1,
+    threshold: 98,
+    sets: [
+      ['a1.png', 'a2.png', 'a3.png'],
+      ['b1.png', 'b2.png', 'b3.png'],
+    ],
+    near: {
+      paths: ['lone.png', 'b2.png', 'a2.png'],
+      ids: [7, 5, 3],
+      ranks: [30, 20, 10],
+      // 99 is a file that has gone since the job ran.
+      lists: [[3], [99], [5]],
+    },
+  });
+  const collapse = (...files: string[]) =>
+    collapseSimilar(
+      files.map((p) => item(p)),
+      linked
+    );
+
+  test('the whole library lists what the sets alone would', () => {
+    const { items, counts } = collapse(
+      'lone.png',
+      'b2.png',
+      'b1.png',
+      'a3.png',
+      'a2.png',
+      'a1.png'
+    );
+    expect(paths(items)).toEqual(['lone.png', 'b1.png', 'a1.png']);
+    expect([...counts].sort()).toEqual([
+      ['a1.png', 3],
+      ['b1.png', 2],
+    ]);
+  });
+
+  test('a list without the best files shows the better of two look-alikes', () => {
+    const { items, counts, distinct, unmatched, behind } = collapse(
+      'lone.png',
+      'b2.png',
+      'a3.png',
+      'a2.png'
+    );
+    expect(paths(items)).toEqual(['a2.png']);
+    // Itself, the file of its set, and the two it looks like.
+    expect(counts.get('a2.png')).toBe(4);
+    expect(distinct.get('a2.png')).toBe(4);
+    expect(unmatched.get('a2.png')).toBe(4);
+    expect([...behind].sort()).toEqual([
+      ['a3.png', 'a2.png'],
+      ['b2.png', 'a2.png'],
+      ['lone.png', 'a2.png'],
+    ]);
+  });
+
+  test('two files that both look like a third one are not hidden without it', () => {
+    const { items, counts } = collapse('lone.png', 'b2.png', 'a3.png');
+    expect(paths(items)).toEqual(['lone.png', 'b2.png', 'a3.png']);
+    expect(counts.size).toBe(0);
+  });
+
+  test('the rest of a set stays listed when its best file here is behind another', () => {
+    // b3 looks like neither a2 nor b2's stand-in: without an item of its own
+    // nothing would lead to it.
+    const { items, counts, behind } = collapse('b3.png', 'b2.png', 'a2.png');
+    expect(paths(items)).toEqual(['b3.png', 'a2.png']);
+    expect([...counts]).toEqual([['a2.png', 2]]);
+    expect(behind.get('b2.png')).toBe('a2.png');
+    expect(behind.has('b3.png')).toBe(false);
+  });
+
+  test('a file stays behind the item of its own set when that is listed', () => {
+    // a2 looks like b1, the best file of another set, which is listed too.
+    // Either would do; the number on a1 stays the size of its set.
+    const both = indexSimilarSets({
+      runAt: 1,
+      threshold: 98,
+      sets: [
+        ['a1.png', 'a2.png'],
+        ['b1.png', 'b2.png'],
+      ],
+      near: {
+        paths: ['a2.png', 'b1.png'],
+        ids: [1, 2],
+        ranks: [2, 1],
+        lists: [[2], []],
+      },
+    });
+    const list = ['a1.png', 'a2.png', 'b1.png', 'b2.png'].map((p) => item(p));
+    const { items, counts, behind } = collapseSimilar(list, both);
+    expect(paths(items)).toEqual(['a1.png', 'b1.png']);
+    expect([...counts].sort()).toEqual([
+      ['a1.png', 2],
+      ['b1.png', 2],
+    ]);
+    expect(behind.get('a2.png')).toBe('a1.png');
+  });
+
+  test('a file that is behind another hides nothing itself', () => {
+    // x looks like y, and y like z; z does not look like x.
+    const chain = indexSimilarSets({
+      runAt: 1,
+      threshold: 98,
+      sets: [],
+      near: {
+        paths: ['z.png', 'y.png', 'x.png'],
+        ids: [1, 2, 3],
+        ranks: [3, 2, 1],
+        lists: [[2], [3], []],
+      },
+    });
+    const list = ['z.png', 'y.png', 'x.png'].map((p) => item(p));
+    const { items, counts } = collapseSimilar(list, chain);
+    expect(paths(items)).toEqual(['z.png', 'x.png']);
+    expect([...counts]).toEqual([['x.png', 2]]);
+  });
+
+  test('marks inside a file stay, and a file listed twice counts once', () => {
+    const list = [
+      item('b2.png', { timeStamp: 3 }),
+      item('b2.png'),
+      item('a2.png'),
+      item('a2.png'),
+    ];
+    const { items, counts } = collapseSimilar(list, linked);
+    expect(items).toEqual([list[0], list[2]]);
+    expect(counts.get('a2.png')).toBe(2);
+  });
+
+  test('copies in another set count once where copies are hidden', () => {
+    const copies = indexSimilarSets({
+      runAt: 1,
+      threshold: 98,
+      sets: [
+        ['a1.png', 'a2.png'],
+        ['b1.png', 'b2.png', 'b3.png'],
+      ],
+      // b3 is a copy of b2, and looks the same as it.
+      copies: [
+        [0, 1],
+        [0, 1, 1],
+      ],
+      matches: [
+        [0, 1],
+        [0, 1, 1],
+      ],
+      near: {
+        paths: ['a2.png', 'b2.png', 'b3.png'],
+        ids: [1, 2, 3],
+        ranks: [1, 2, 3],
+        lists: [[], [1], [1]],
+      },
+    });
+    const list = ['a2.png', 'b2.png', 'b3.png'].map((p) => item(p));
+    const { items, counts, distinct, unmatched } = collapseSimilar(
+      list,
+      copies
+    );
+    expect(paths(items)).toEqual(['a2.png']);
+    expect(counts.get('a2.png')).toBe(3);
+    expect(distinct.get('a2.png')).toBe(2);
+    expect(unmatched.get('a2.png')).toBe(2);
+  });
+
+  test("the side bar gets a file's set and the files it looks like elsewhere", () => {
+    expect(lookAlikes(linked, 'a2.png')).toEqual([
+      'a1.png',
+      'a2.png',
+      'a3.png',
+      'b2.png',
+      'lone.png',
+    ]);
+    expect(lookAlikes(linked, 'lone.png')).toEqual(['a2.png']);
+    expect(lookAlikes(linked, 'b1.png')).toEqual([
+      'b1.png',
+      'b2.png',
+      'b3.png',
+    ]);
+    expect(lookAlikes(linked, 'other.png')).toEqual([]);
+  });
+
+  test('the list finds a file behind a look-alike by that one, and counts it', () => {
+    const c = context(
+      ['a2.png', 'a3.png', 'b2.png', 'b3.png', 'lone.png'].map((p) => item(p)),
+      { similarSets: linked }
+    );
+    expect(paths(libraryView(c))).toEqual(['a2.png', 'b3.png']);
+    expect(viewIndexOf(c, 'b2.png')).toBe(0);
+    expect(viewIndexOf(c, 'lone.png')).toBe(0);
+    expect(viewIndexOf(c, 'b3.png')).toBe(1);
+    expect(viewIndexOf(c, 'b1.png')).toBe(1); // not here, its set is
+    expect(similarCount(c, item('a2.png'))).toBe(4);
+    expect(viewSize(c)).toBe('2 items (5 files)');
+  });
+
+  // Any library and any search: no two listed files look alike or share a
+  // set, every file is listed or behind a listed one that it looks like or
+  // shares a set with, and the list is the one that going through the files
+  // best first gives.
+  test('holds for random sets, look-alikes and searches', () => {
+    let seed = 7;
+    const random = (below: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed % below;
+    };
+    for (let round = 0; round < 300; round += 1) {
+      // File i is the i-th best of the library.
+      const files = Array.from({ length: 4 + random(40) }, (_, i) => `f${i}`);
+      const setOf = files.map(() => random(Math.ceil(files.length / 3)));
+      const bySet = new Map<number, string[]>();
+      files.forEach((f, i) =>
+        bySet.set(setOf[i], [...(bySet.get(setOf[i]) ?? []), f])
+      );
+      const sets = [...bySet.values()].filter((set) => set.length > 1);
+      const inSet = new Map<string, number>();
+      sets.forEach((set, n) => set.forEach((f) => inSet.set(f, n)));
+      const alike = new Set<string>();
+      const lists = files.map(() => [] as number[]);
+      for (let n = random(files.length * 2); n > 0; n -= 1) {
+        const a = random(files.length);
+        const b = random(files.length);
+        const apart =
+          inSet.get(files[a]) === undefined ||
+          inSet.get(files[a]) !== inSet.get(files[b]);
+        if (a !== b && apart && !alike.has(`${a},${b}`)) {
+          alike.add(`${a},${b}`).add(`${b},${a}`);
+          lists[a].push(b + 1);
+        }
+      }
+      const linkedFiles = files
+        .map((_, i) => i)
+        .filter((i) => [...alike].some((pair) => pair.startsWith(`${i},`)));
+      // Handed over in no particular order.
+      const shuffled = linkedFiles
+        .map((i) => ({ i, key: random(1000) }))
+        .sort((a, b) => a.key - b.key)
+        .map(({ i }) => i);
+      const index = indexSimilarSets({
+        runAt: 1,
+        threshold: 98,
+        sets,
+        near: {
+          paths: shuffled.map((i) => files[i]),
+          ids: shuffled.map((i) => i + 1),
+          ranks: shuffled.map((i) => i * 3),
+          lists: shuffled.map((i) => lists[i]),
+        },
+      });
+      const found = files
+        .map((_, i) => i)
+        .filter(() => random(3) > 0)
+        .map((i) => ({ i, key: random(1000) }))
+        .sort((a, b) => a.key - b.key)
+        .map(({ i }) => i);
+      const covers = (a: number, b: number) =>
+        alike.has(`${a},${b}`) ||
+        (inSet.get(files[a]) !== undefined &&
+          inSet.get(files[a]) === inSet.get(files[b]));
+      const want = new Set<number>();
+      [...found]
+        .sort((a, b) => a - b)
+        .forEach((i) => {
+          if (![...want].some((kept) => covers(kept, i))) want.add(i);
+        });
+      const { items, behind, counts } = collapseSimilar(
+        found.map((i) => item(files[i])),
+        index
+      );
+      expect(paths(items)).toEqual(
+        found.filter((i) => want.has(i)).map((i) => files[i])
+      );
+      found
+        .filter((i) => !want.has(i))
+        .forEach((i) => {
+          const keeper = files.indexOf(behind.get(files[i]) ?? '');
+          expect(want.has(keeper) && covers(keeper, i)).toBe(true);
+        });
+      const hidden = found.length - want.size;
+      expect([...counts.values()].reduce((sum, n) => sum + n - 1, 0)).toBe(
+        hidden
+      );
+    }
   });
 });

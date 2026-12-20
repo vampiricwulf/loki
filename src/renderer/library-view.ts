@@ -130,7 +130,10 @@ export function currentItem(context: CursorContext): Item | undefined {
   return shownSimilar(context) ?? listedItem(context);
 }
 
-/** Where a file is listed, or the item that stands for its set; else -1. */
+/**
+ * Where a file is listed, or the item it is behind, or for a file that isn't
+ * in the list the item that stands for its set; else -1.
+ */
 export function viewIndexOf(
   context: ViewContext,
   target: string | undefined | null
@@ -138,6 +141,9 @@ export function viewIndexOf(
   const view = libraryView(context);
   const index = findPathIndex(view ?? [], target, path.normalize);
   if (index !== -1 || !target || !groupsSimilar(context)) return index;
+  const front = collapsed(context)?.behind.get(target);
+  if (front !== undefined)
+    return view.findIndex((item) => !item.timeStamp && item.path === front);
   const byPath = context.similarSets?.byPath;
   const set = byPath?.get(target)?.set;
   if (set === undefined) return -1;

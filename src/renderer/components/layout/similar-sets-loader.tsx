@@ -26,10 +26,11 @@ export default function SimilarSetsLoader() {
       const mine = newest;
       try {
         const answer = (await invoke('load-similar-sets', [])) as
-          | (Omit<RawSimilarSets, 'sets' | 'copies' | 'matches'> & {
+          | (Omit<RawSimilarSets, 'sets' | 'copies' | 'matches' | 'near'> & {
               sets: string | string[][];
               copies?: string | number[][];
               matches?: string | number[][];
+              near?: string | RawSimilarSets['near'];
             })
           | undefined;
         // An older load, or one for a database closed since.
@@ -39,9 +40,10 @@ export default function SimilarSetsLoader() {
         const sets = parsed(answer.sets);
         const copies = answer.copies && parsed(answer.copies);
         const matches = answer.matches && parsed(answer.matches);
+        const near = answer.near && parsed(answer.near);
         libraryService.send({
           type: 'SIMILAR_SETS_LOADED',
-          data: { ...answer, sets, copies, matches },
+          data: { ...answer, sets, copies, matches, near },
         });
       } catch (err) {
         // Without sets every file is listed on its own.
