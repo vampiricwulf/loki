@@ -33,6 +33,9 @@ See **[FORK_CHANGES.md](FORK_CHANGES.md)** for the full guide: commit hashes, wh
 | Autoplay needs the loops and the time | With both a time and a number of loops set, a video or animated GIF plays its loops and stays at least the time, instead of leaving at whichever comes first. One at least ten times as long as the time goes by the time alone |
 | Loops of a short video are counted once | A video under two seconds no longer counts a loop on every time update |
 | GIF loops in the web viewer | The web viewer reads a GIF's duration from the server as seconds, so its loops are timed instead of one being reported on every check |
+| Autoplay plays the look-alikes behind a picture | A picture that stands for its look-alikes in the list shows each of them for a second, and a pass through them all counts as one loop |
+| How censored each look-alike is | The server and the desktop app tell the viewer each file's censor level with the similar sets |
+| Autoplay skips censored versions | Censored versions behind a picture that is not censored are not played, unless a setting says to |
 | Tests leave your own logs alone | Running the server's tests no longer adds entries to the developer's own query log and workflow runs |
 
 ![Run a Workflow panel on the Home page](docs/fork/home-run-workflow.png)

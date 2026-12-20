@@ -32,6 +32,9 @@ The version in `package.json` is the same as upstream's (2.41.0), and the fork d
 | 22 | [Autoplay needs the loops and the time](#22-autoplay-needs-the-loops-and-the-time) | viewer | `0b06216` | small |
 | 23 | [Loops of a short video are counted once](#23-loops-of-a-short-video-are-counted-once) | viewer | `028f097` | small |
 | 24 | [GIF loops in the web viewer](#24-gif-loops-in-the-web-viewer) | web viewer | `09d7b00` | small |
+| 25 | [Autoplay plays the look-alikes behind a picture](#25-autoplay-plays-the-look-alikes-behind-a-picture) | viewer | `ac794d9` (needs 10 and 22) | small |
+| 26 | [How censored each look-alike is](#26-how-censored-each-look-alike-is) | server, viewer | `673e015` (needs 10, and 21 up to `d035654`) | small |
+| 27 | [Autoplay skips censored versions](#27-autoplay-skips-censored-versions) | viewer | `4e69193` (needs 25 and 26) | small |
 
 Each commit makes one change. The history is a straight line on top of upstream `master`:
 
@@ -132,6 +135,9 @@ gitGraph
   commit id: "0b06216 autoplay: loops and time"
   commit id: "028f097 short video loops"
   commit id: "09d7b00 GIF seconds"
+  commit id: "ac794d9 autoplay: look-alikes"
+  commit id: "673e015 censor levels"
+  commit id: "4e69193 autoplay: skip censored"
 ```
 
 ### Taking everything
@@ -139,7 +145,7 @@ gitGraph
 ```bash
 git remote add wulf https://github.com/vampiricwulf/loki.git
 git fetch wulf
-git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5 bccdf57 222b9af 2f354b2 8a75c0c 455c239 0fd2195 4da2dce aacd623 d035654 de1d35e cb48fa0 f6c2ffd 4293b75 554bf23 98c146e d6004d0 7eefe8e bc2338d 458e465 ffc4869 dfcef00 0b06216 028f097 09d7b00
+git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5 bccdf57 222b9af 2f354b2 8a75c0c 455c239 0fd2195 4da2dce aacd623 d035654 de1d35e cb48fa0 f6c2ffd 4293b75 554bf23 98c146e d6004d0 7eefe8e bc2338d 458e465 ffc4869 dfcef00 0b06216 028f097 09d7b00 ac794d9 673e015 4e69193
 ```
 
 The result is the same as this fork's `master`, apart from this guide and the README.
@@ -759,7 +765,7 @@ The viewers say what is on screen (`src/renderer/on-screen.ts`), because only a 
 - **Which file.** The detail pane names the file it shows. The cursor's number is not enough: it moves under the same file while a folder is still loading, which would start the time again with every batch, and it stays when the file is deleted or the order changes. The loop count in the library's state is only set back when the cursor moves, so the loops are counted from the file's own start as well. Without a pane the cursor's number is used.
 - **Whether it loops.** The large video and the animated GIF register themselves while they show such a file, with the length of one loop once it is known. Until the length is known the file is waited for. Two panes can each show such a file.
 
-Tests: `autoplay.test.tsx` for the rule and `on-screen.test.tsx` for each way a viewer ends up with nothing that loops. Each of 26 single changes to the rule and the viewers makes one of them fail. The one line in `detail.tsx` that names the file has no test of its own.
+Tests: `autoplay.test.tsx` for the rule and `on-screen.test.tsx` for each way a viewer ends up with nothing that loops. Each of 26 single changes to the rule and the viewers makes one of them fail. The one line in `detail.tsx` that names the file has no test in this commit; feature 25 changes the line and tests it.
 
 Run once in the web viewer of a throwaway server, with features 23 and 24, on generated files, a time of 4 seconds and 2 loops. Each still picture stayed 4 seconds, a 1.2-second video 4, a 3-second video 6, a 1-second GIF 4, a 3-second GIF 6, a GIF of one frame 4 and a 60-second video 4. With no ffprobe beside the server the frames of a GIF can't be read: both animated GIFs then stayed 7 seconds, the time the viewer's three tries take, and autoplay went on. Not run in the desktop app.
 
@@ -778,3 +784,54 @@ Commit `09d7b00`, on its own.
 `POST /api/media/gif-metadata` gives a GIF's duration in seconds, as `openapi.yaml` says. The viewer times a GIF's loops in milliseconds, which is what the desktop app's own reader gives it, and the web viewer passed the server's number on as it came. Every GIF then looked a millisecond or two long: a loop was reported on every check, several hundred a second, and a number of loops set for autoplay was reached at once.
 
 The web viewer now multiplies by 1,000 (`src/renderer/platform.ts`). The server and its API are unchanged. `gif-metadata.test.ts` reads an answer through the web viewer's own code.
+
+## 25. Autoplay plays the look-alikes behind a picture
+
+Commit `ac794d9`, which needs features 10 and 22.
+
+With look-alikes listed as one item (feature 10), autoplay went from item to item and never showed the files behind one. It now plays them where the item is, like the frames of a file that loops: each stays one second (`GROUP_FRAME_SECONDS` in `autoplay-controller.tsx`), in the order of the side bar, and a pass through them all is one loop. The rule of feature 22 then holds as it is, with the number of files as the length in seconds:
+- With a time and a number of loops, the item is left when its files have been passed that many times and the time is up. If the time ends later, they keep going round until then.
+- An item with at least ten times as many files as the time has seconds goes by the time alone.
+- With only loops set, a still picture with look-alikes is left after its passes. One without any still stays, as before.
+- With only a time set, the files are shown for as long as the time.
+
+What is played is what the side bar holds for the item (`src/renderer/autoplay-group.ts`), so the bar has to be on. Nothing is played in place of an item:
+- while the list gives every look-alike its own place (the setting off, or a sort or search that lists them apart), since autoplay comes to each of them anyway;
+- while another file covers the picture (the Duplicates tab's peek);
+- without the large picture.
+
+Other points:
+- **The time is the item's.** The detail pane names the listed file for autoplay, not the look-alike shown in its place, so the time and the passes are not started again by each step.
+- **A GIF among the files** is on screen for its second like the others. Its own loops are not counted.
+- **A file the user moves to** in the bar gets a full second, and autoplay goes on from there.
+- **A list of one item** starts with the listed file again after each round.
+- One timer serves the next file and the move to the next item, so the first file is not shown again in the moment autoplay moves on.
+- The bar is lit for a moment after each move, as after a move by hand, so it stays lit while an item's files are played.
+
+Tests: `autoplay.test.tsx` for the playing, `autoplay-group.test.ts` for which files are played, and `detail-on-screen.test.tsx` for the file the detail pane names. With the tests of features 26 and 27, each of 40 single changes to the code of the three makes one fail.
+
+Run in the web viewer of a throwaway server, with features 26 and 27, on generated pictures whose sets, tags and vectors were written into its database by hand, a time of 2 seconds and 2 loops. An item of three files showed them in order twice, a second each, and was left after 6 seconds. A picture without look-alikes stayed 2 seconds. Not run in the desktop app.
+
+## 26. How censored each look-alike is
+
+Commit `673e015`, which needs feature 10, and feature 21 up to `d035654`: that commit changed the desktop app's query for the sets, which this one adds to.
+
+A set is ordered least censored first, by the censorship tags Auto Tag adds, but a viewer was only told the order. It is now told each file's level, so it can leave the more censored files out of what it plays (feature 27): 0 for nothing covered, also for a file with none of those tags, 1 for parts the scene itself hides and for a file tagged both `censored` and `uncensored`, 2 for parts covered over.
+- `GET /api/similar-sets` has `censored` beside `sets`, and in `near` for the files that look like one outside their set. The desktop app's own reader (`src/main/similar-sets.ts`) gives the same.
+- `GET /api/similar-sets/near` has `censored` on each item and for the file asked about. It reads the tags as they are now and knows files the job has not seen, so the viewer takes its word before that of the stored sets.
+- The viewer keeps the stored levels with its index of the sets (`censorLevel` in `similar-sets.ts`) and the lookup's with the side bar's files (`SimilarView.censored`).
+- An older server sends none of this, and the viewer then knows no levels.
+
+`openapi.yaml` and `api.html` describe the new fields.
+
+## 27. Autoplay skips censored versions
+
+Commit `4e69193`, which needs features 25 and 26.
+
+A set's least censored file stands for it in the list, so a picture that is not censored can have censored versions of itself behind it. Autoplay (feature 25) leaves those out: a file with a level above 0 is not played in place of an item whose level is 0. An item that is censored itself plays all its files. A file whose level is not known is played, and when the item's own level is not known all are.
+- **Skip Censored Versions**, a new autoplay setting, is Yes by default. With No, every file is played.
+- An item whose other files are all censored versions is treated as one without look-alikes.
+- When the user has moved to a file that is not played, autoplay goes on with the next one that is.
+- The side bar shows the same files as before; only autoplay passes them by.
+
+Run in the web viewer of a throwaway server, as for feature 25. An uncensored item with a file tagged `bar censor` and an untagged one showed itself and the untagged one, twice, and was left after 4 seconds. An item tagged `mosaic censoring` showed itself and its `bar censor` look-alike. With the setting at No, the first item showed all three of its files. The setting was changed in the viewer's stored settings, not through its settings panel.
