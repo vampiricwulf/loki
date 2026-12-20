@@ -96,6 +96,11 @@ jest.mock('../renderer/components/elo/BattleMode', () => ({
   __esModule: true,
   default: () => null,
 }));
+// Loading ahead for autoplay needs the app's query client.
+jest.mock('../renderer/prefetch', () => ({
+  ...jest.requireActual('../renderer/prefetch'),
+  usePrefetch: () => undefined,
+}));
 
 import { Detail } from '../renderer/components/detail/detail';
 

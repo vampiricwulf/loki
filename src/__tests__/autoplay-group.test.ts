@@ -1,4 +1,4 @@
-import { autoPlayGroup } from '../renderer/autoplay-group';
+import { autoPlayGroup, autoPlayNext } from '../renderer/autoplay-group';
 import { indexSimilarSets } from '../renderer/similar-sets';
 
 // The files autoplay plays in place of a listed picture: what the side bar
@@ -145,6 +145,112 @@ describe('the censored files of a picture that is not', () => {
       'a.png',
       'b.png',
       'x.png',
+    ]);
+  });
+});
+
+// What autoplay may show next, to load it ahead: the next file of the group
+// being played, and the next item of the list.
+describe('the files autoplay loads ahead', () => {
+  const playing = (more: Record<string, unknown> = {}, settings = {}) =>
+    context({
+      settings: {
+        filters: 'static',
+        sortBy: 'name',
+        groupSimilar: true,
+        autoPlay: true,
+        ...settings,
+      },
+      ...more,
+    });
+  const ahead = (from: any) => autoPlayNext(from).map((file) => file.path);
+
+  it('are the next of the group and the next item of the list', () => {
+    // The list is a.png (with b.png behind it) and c.png.
+    expect(ahead(playing())).toEqual(['b.png', 'c.png']);
+  });
+
+  it('go round: after the last of the group its first, after the last item the first', () => {
+    const last = playing();
+    last.similarView.shown = { path: 'x.png', mtimeMs: 0 };
+    expect(ahead(last)).toEqual(['a.png', 'c.png']);
+    expect(ahead(playing({ cursor: 1, similarView: null }))).toEqual(['a.png']);
+  });
+
+  it('leave out the censored versions autoplay skips', () => {
+    const skipping = playing({
+      similarSets: indexSimilarSets({
+        runAt: 1,
+        threshold: 98,
+        sets: [['a.png', 'b.png']],
+        censored: [[0, 2]],
+      }),
+    });
+    expect(ahead(skipping)).toEqual(['x.png', 'c.png']);
+  });
+
+  it('are none without autoplay, with the option off, or in battle mode', () => {
+    expect(ahead(playing({}, { autoPlay: false }))).toEqual([]);
+    expect(ahead(playing({}, { autoPlayPrefetch: false }))).toEqual([]);
+    expect(ahead(playing({}, { battleMode: true }))).toEqual([]);
+  });
+
+  it('are none in a list of one picture with nothing behind it', () => {
+    const one = playing({
+      libraryLoadId: 'alone',
+      library: [{ path: 'c.png', mtimeMs: 3 }],
+      similarView: null,
+    });
+    expect(ahead(one)).toEqual([]);
+  });
+
+  it('are the next item alone where nothing is played in its place', () => {
+    // Without grouping the list is a.png, b.png, c.png.
+    expect(ahead(playing({}, { groupSimilar: false }))).toEqual(['b.png']);
+  });
+
+  it('name no file twice, and not the one on screen', () => {
+    // A look-alike from another set, which is the next item as well.
+    const twice = playing();
+    twice.similarView.paths = ['a.png', 'c.png'];
+    expect(ahead(twice)).toEqual(['c.png']);
+    // A list of one item: what comes after it is the item itself.
+    const one = playing({
+      libraryLoadId: 'one item',
+      library: [
+        { path: 'a.png', mtimeMs: 1 },
+        { path: 'b.png', mtimeMs: 2 },
+      ],
+    });
+    expect(ahead(one)).toEqual(['b.png']);
+    one.similarView.shown = { path: 'b.png', mtimeMs: 0 };
+    expect(ahead(one)).toEqual(['x.png', 'a.png']);
+  });
+
+  it('are the page after the two on screen in comic mode', () => {
+    const pages = playing(
+      { similarView: null },
+      { groupSimilar: false, comicMode: true }
+    );
+    expect(ahead(pages)).toEqual(['c.png']);
+    expect(ahead({ ...pages, cursor: 2 })).toEqual(['b.png']);
+  });
+
+  it('say where the video thumbnail of a listed item is taken', () => {
+    const clips = playing(
+      {
+        libraryLoadId: 'clips',
+        library: [
+          { path: 'a.png', mtimeMs: 1 },
+          { path: 'v.mp4', mtimeMs: 2, timeStamp: 7 },
+        ],
+        similarView: null,
+        similarSets: null,
+      },
+      { filters: 'all' }
+    );
+    expect(autoPlayNext(clips)).toEqual([
+      { path: 'v.mp4', mtimeMs: 2, timeStamp: 7 },
     ]);
   });
 });

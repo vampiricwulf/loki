@@ -17,7 +17,7 @@ import VideoControls from '../controls/video-controls';
 import { Video } from '../media-viewers/video';
 import { Audio } from '../media-viewers/audio';
 import { Settings } from 'settings';
-import { getFileType, FileTypes } from '../../../file-types';
+import { getFileType } from '../../../file-types';
 import useMediaDimensions from 'renderer/hooks/useMediaDimensions';
 import './detail.css';
 import useTagDrop from 'renderer/hooks/useTagDrop';
@@ -33,6 +33,8 @@ import { samePath } from '../../media-changes';
 import { useFileOnScreen } from '../../on-screen';
 import FilePathInfo from '../metadata/file-path-info';
 import { setDetailPeek, useDetailPeek } from '../../detail-peek';
+import { autoPlayNext } from '../../autoplay-group';
+import { Ahead, playerKind, usePrefetch } from '../../prefetch';
 
 function resizeToCover(
   parentWidth: number,
@@ -62,10 +64,11 @@ function resizeToCover(
   };
 }
 
-function isGifFile(filePath: string): boolean {
-  const extension = filePath.split('.').pop()?.toLowerCase();
-  return extension === 'gif';
-}
+// Nothing to load ahead. One list, so the pane is not drawn again for it.
+const NOTHING_AHEAD: Ahead[] = [];
+const sameAhead = (a: Ahead[], b: Ahead[]) =>
+  a.length === b.length &&
+  a.every((f, i) => f.path === b[i].path && f.timeStamp === b[i].timeStamp);
 
 function getPlayer(
   path: string,
@@ -82,7 +85,10 @@ function getPlayer(
   startTime = 0,
   version = 0
 ) {
-  if (getFileType(path, Boolean(imageCache)) === FileTypes.Video) {
+  // The viewer is chosen where loading ahead (prefetch.ts) can see the choice:
+  // it has to ask for a file the way its viewer will.
+  const kind = playerKind(path, imageCache);
+  if (kind === 'video') {
     return (
       <Video
         key={`${path}-${version}`}
@@ -102,7 +108,7 @@ function getPlayer(
       />
     );
   }
-  if (getFileType(path) === FileTypes.Audio) {
+  if (kind === 'audio') {
     return (
       <Audio
         key={`${path}-${version}`}
@@ -120,23 +126,23 @@ function getPlayer(
       />
     );
   }
-  if (getFileType(path) === FileTypes.Image) {
-    // Use AnimatedGif component for GIF files to enable loop tracking
-    // Single-frame GIFs will be handled like regular images by the component
-    if (isGifFile(path)) {
-      return (
-        <AnimatedGif
-          path={path}
-          coverSize={coverSize}
-          scaleMode={settings.scaleMode}
-          mediaRef={mediaRef as React.RefObject<HTMLImageElement>}
-          handleLoad={handleLoad}
-          orientation={orientation}
-          cache={imageCache}
-          version={version}
-        />
-      );
-    }
+  // Use AnimatedGif component for GIF files to enable loop tracking
+  // Single-frame GIFs will be handled like regular images by the component
+  if (kind === 'gif') {
+    return (
+      <AnimatedGif
+        path={path}
+        coverSize={coverSize}
+        scaleMode={settings.scaleMode}
+        mediaRef={mediaRef as React.RefObject<HTMLImageElement>}
+        handleLoad={handleLoad}
+        orientation={orientation}
+        cache={imageCache}
+        version={version}
+      />
+    );
+  }
+  if (kind === 'image') {
     return (
       <Image
         path={path}
@@ -210,6 +216,20 @@ export function Detail({ offset = 0 }: { offset?: number }) {
   useFileOnScreen(
     offset === 0 && timed ? `${timed.path}\n${timed.timeStamp ?? ''}` : null
   );
+
+  // What autoplay shows next is loaded while this file is still on screen, as
+  // this pane will ask for it. A peek stops autoplay, so nothing comes next.
+  const ahead = useSelector(
+    libraryService,
+    (state) =>
+      offset === 0 && !peekPath ? autoPlayNext(state.context) : NOTHING_AHEAD,
+    sameAhead
+  );
+  usePrefetch(ahead, {
+    cache: settings.detailImageCache,
+    version: mediaVersion,
+    useHLS: settings.useHLS,
+  });
 
   if (settings.controlMode === 'touchpad') {
     events = {};

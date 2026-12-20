@@ -60,6 +60,7 @@ export type SettingKey =
   | 'autoPlayTime'
   | 'autoPlayVideoLoops'
   | 'autoPlaySkipCensored'
+  | 'autoPlayPrefetch'
   | 'alwaysOnTop'
   | 'layoutMode'
   | 'useHLS'
@@ -106,6 +107,7 @@ export type Settings = {
   autoPlayTime: number | false;
   autoPlayVideoLoops: number | false;
   autoPlaySkipCensored: boolean;
+  autoPlayPrefetch: boolean;
   alwaysOnTop: boolean;
   layoutMode: LayoutModeOption;
   useHLS: boolean;
@@ -541,6 +543,24 @@ export const AUTO_PLAY_SKIP_CENSORED = {
   },
 };
 
+// Autoplay loads the file it shows next while the one before is still on
+// screen, so the change has nothing to wait for (renderer/prefetch.ts).
+export const AUTO_PLAY_PREFETCH = {
+  title: 'Prefetch Next File',
+  reload: false,
+  display: 'autoplay',
+  options: {
+    yes: {
+      label: 'Yes',
+      value: true,
+    },
+    no: {
+      label: 'No',
+      value: false,
+    },
+  },
+};
+
 export const LIBRARY_LAYOUT = {
   title: 'Library Position',
   reload: false,
@@ -893,6 +913,7 @@ export const SETTINGS: SettingsObject = {
   autoPlayTime: AUTO_PLAY_TIME,
   autoPlayVideoLoops: AUTO_PLAY_VIDEO_LOOPS,
   autoPlaySkipCensored: AUTO_PLAY_SKIP_CENSORED,
+  autoPlayPrefetch: AUTO_PLAY_PREFETCH,
   alwaysOnTop: ALWAYS_ON_TOP,
   layoutMode: LAYOUT_MODE,
   useHLS: USE_HLS,

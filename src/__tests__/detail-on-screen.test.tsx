@@ -87,6 +87,13 @@ jest.mock('../renderer/components/elo/BattleMode', () => ({
   default: () => null,
 }));
 
+const mockUsePrefetch = jest.fn();
+jest.mock('../renderer/prefetch', () => ({
+  ...jest.requireActual('../renderer/prefetch'),
+  usePrefetch: (files: unknown[], options: unknown) =>
+    mockUsePrefetch(files, options),
+}));
+
 import { Detail } from '../renderer/components/detail/detail';
 import { setDetailPeek } from '../renderer/detail-peek';
 import { useOnScreen } from '../renderer/on-screen';
@@ -182,5 +189,46 @@ describe('the file the detail pane names for autoplay', () => {
     mockState = state();
     show(1);
     expect(named).toBeNull();
+  });
+});
+
+describe('the files the detail pane loads ahead for autoplay', () => {
+  const playing = () => {
+    const made = state();
+    Object.assign(made.context.settings, {
+      autoPlay: true,
+      detailImageCache: 'thumbnail_path_1200',
+      useHLS: true,
+    });
+    return made;
+  };
+  const asked = () => mockUsePrefetch.mock.calls.pop();
+
+  it('are the next ones, as this pane would show them', () => {
+    mockState = playing();
+    show();
+    expect(asked()).toEqual([
+      [{ path: '/z.jpg', timeStamp: 0 }],
+      { cache: 'thumbnail_path_1200', version: 0, useHLS: true },
+    ]);
+  });
+
+  it('are none without autoplay', () => {
+    mockState = state();
+    show();
+    expect(asked()[0]).toEqual([]);
+  });
+
+  it('are none in a second pane', () => {
+    mockState = playing();
+    show(1);
+    expect(asked()[0]).toEqual([]);
+  });
+
+  it('are none behind a peek, which stops autoplay', () => {
+    mockState = playing();
+    setDetailPeek('/peek.jpg');
+    show();
+    expect(asked()[0]).toEqual([]);
   });
 });
