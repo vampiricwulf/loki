@@ -44,10 +44,12 @@ func TestLibraryRefreshExample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(wts) != 7 {
-		t.Fatalf("%d jobs, want 7", len(wts))
+	if len(wts) != 4 {
+		t.Fatalf("%d jobs, want 4", len(wts))
 	}
-	for cmd, after := range map[string]string{"thumbnail-cleanup": "cleanup", "ingest": "thumbs", "process": "ingest", "group-similar": "process", "search-indexes": "similar", "hardlink-duplicates": "indexes"} {
+	// Ingest goes first, so a moved file is recognised before Cleanup drops
+	// its old entry; Process waits for both and takes Ingest's files.
+	for cmd, after := range map[string]string{"cleanup": "ingest", "thumbnail-cleanup": "cleanup", "process": "thumbs"} {
 		wt := taskByCommand(t, wts, cmd)
 		found := false
 		for _, d := range wt.Dependencies {

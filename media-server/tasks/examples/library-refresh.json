@@ -1,28 +1,22 @@
 {
   "id": "library-refresh",
   "name": "Library Refresh",
-  "description": "Clears out library entries and thumbnails for files that are gone, adds a folder's new files, then hashes, measures, tags, finds faces in and embeds what was added, in one pass. Then groups near-identical images for the viewer and keeps searches quick, and stores new files that are identical to one in the library as hard links, which takes no extra space. Asks for the folder when it runs.",
+  "description": "Adds a folder's new files and works out which content each one holds: a file that was moved or renamed keeps its library entry, and a new file identical to one the library has becomes a hard link to it, which takes no extra space. Then clears out entries and thumbnails for files that are gone, and hashes, measures, tags, finds faces in and embeds what was added, in one pass and once per content. When that is done it queues grouping near-identical images for the viewer and keeping searches quick. Asks for the folder when it runs.",
   "graph": {
     "version": 2,
     "nodes": [
-      {"id": "cleanup", "type": "task", "command": "cleanup", "options": {"max-missing-percent": 50}, "x": 80, "y": 80},
-      {"id": "thumbs", "type": "task", "command": "thumbnail-cleanup", "options": {"discover": true}, "x": 80, "y": 330},
-      {"id": "folder", "type": "input", "kind": "folder", "many": false, "label": "Folder to add", "x": 80, "y": 600},
-      {"id": "ingest", "type": "task", "command": "ingest", "options": {"recursive": true, "filemeta": false, "autotag": false, "description": false, "transcript": false}, "x": 460, "y": 420},
-      {"id": "process", "type": "task", "command": "process", "options": {"ops": "hash,dimensions,mtime,autotag,faces,embed"}, "x": 860, "y": 300},
-      {"id": "similar", "type": "task", "command": "group-similar", "options": {}, "x": 1260, "y": 300},
-      {"id": "indexes", "type": "task", "command": "search-indexes", "options": {}, "x": 1660, "y": 300},
-      {"id": "links", "type": "task", "command": "hardlink-duplicates", "options": {"dry-run": false}, "x": 2060, "y": 300}
+      {"id": "folder", "type": "input", "kind": "folder", "many": false, "label": "Folder to add", "x": 80, "y": 300},
+      {"id": "ingest", "type": "task", "command": "ingest", "options": {"recursive": true, "link": true, "filemeta": false, "autotag": false, "description": false, "transcript": false}, "x": 460, "y": 300},
+      {"id": "cleanup", "type": "task", "command": "cleanup", "options": {"max-missing-percent": 50}, "x": 860, "y": 80},
+      {"id": "thumbs", "type": "task", "command": "thumbnail-cleanup", "options": {"discover": true}, "x": 1260, "y": 80},
+      {"id": "process", "type": "task", "command": "process", "options": {"ops": "hash,dimensions,mtime,autotag,faces,embed", "group-similar": true, "search-indexes": true}, "x": 1660, "y": 300}
     ],
     "edges": [
-      {"from": "cleanup", "fromPort": "done", "to": "thumbs", "toPort": "after"},
-      {"from": "thumbs", "fromPort": "done", "to": "ingest", "toPort": "after"},
       {"from": "folder", "fromPort": "output", "to": "ingest", "toPort": "input"},
+      {"from": "ingest", "fromPort": "done", "to": "cleanup", "toPort": "after"},
+      {"from": "cleanup", "fromPort": "done", "to": "thumbs", "toPort": "after"},
       {"from": "ingest", "fromPort": "output", "to": "process", "toPort": "input"},
-      {"from": "process", "fromPort": "done", "to": "similar", "toPort": "after"},
-      {"from": "similar", "fromPort": "done", "to": "indexes", "toPort": "after"},
-      {"from": "ingest", "fromPort": "output", "to": "links", "toPort": "input"},
-      {"from": "indexes", "fromPort": "done", "to": "links", "toPort": "after"}
+      {"from": "thumbs", "fromPort": "done", "to": "process", "toPort": "after"}
     ]
   }
 }
