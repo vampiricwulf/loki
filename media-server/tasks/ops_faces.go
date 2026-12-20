@@ -286,6 +286,14 @@ func prepareFacesOp(run *ItemRun) (*ItemProcessor, error) {
 			}
 			return scanned[path], nil
 		},
+		// The faces a copy gets are new rows, and are grouped with this run's
+		// as if they had been found in it.
+		Shares: []sharedResult{facesResult(func(model string, ids []int64) {
+			st.newFaces.Add(int64(len(ids)))
+			if due, batches := st.noteFacesScanned(model, ids); due {
+				st.runClusterPass(batches, false)
+			}
+		})},
 		Process: func(ctx context.Context, path, localPath string) (*ItemCommit, error) {
 			return st.processOne(ctx, run, path, localPath)
 		},

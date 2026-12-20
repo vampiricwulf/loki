@@ -151,6 +151,7 @@ func prepareEmbedOp(run *ItemRun) (*ItemProcessor, error) {
 
 	return &ItemProcessor{
 		SkipExisting: func(path string) (bool, error) { return media.HasEmbedding(db, path, model.ID) },
+		Shares:       []sharedResult{embeddingResult(model.ID)},
 		Process: func(ctx context.Context, path, localPath string) (*ItemCommit, error) {
 			imagePath, tempFrame, ferr := extractFrameForFile(ctx, localPath, timeout)
 			if ferr != nil {
@@ -291,6 +292,7 @@ func prepareAutotagOp(run *ItemRun) (*ItemProcessor, error) {
 
 	return &ItemProcessor{
 		SkipExisting: func(path string) (bool, error) { return hasSuggestedTags(db, path) },
+		Shares:       []sharedResult{suggestedTagsResult()},
 		Process: func(ctx context.Context, path, localPath string) (*ItemCommit, error) {
 			imagePath, tempFrame, ferr := extractFrameForFile(ctx, localPath, timeout)
 			if ferr != nil {

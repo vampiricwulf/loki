@@ -24,10 +24,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
 	"github.com/stevecastle/shrike/jobqueue"
+	"github.com/stevecastle/shrike/media"
 )
 
 // localizeItem returns a readable local file for a media path. Local paths
@@ -106,6 +108,12 @@ type ItemProcessor struct {
 	Process func(ctx context.Context, path, localPath string) (*ItemCommit, error)
 	// Close releases prepare-time resources (worker pools). May be nil.
 	Close func()
+	// Shares lists what Process works out from the file's bytes alone. The
+	// entries of one content (the same bytes, see share.go) then get it from
+	// one Process call: the first entry that needs it is worked on, and its
+	// commit is followed by a copy to the others. Empty: the result belongs to
+	// the entry, and every entry is processed.
+	Shares []sharedResult
 	// Finalize runs once after the whole run completes SUCCESSFULLY (all items
 	// committed — not on pause, cancel, or error), before Close. It lets an op
 	// queue follow-up work that depends on the full run, e.g. faces queuing a
@@ -124,6 +132,10 @@ type ItemOp struct {
 	// Applies filters by file kind (extension). nil = any media file.
 	Applies func(path string) bool
 	Prepare func(run *ItemRun) (*ItemProcessor, error)
+	// Early ops are applied to an item, and written, before the others look
+	// at it, wherever they are listed. Hash is one: it settles which content
+	// the item holds, and that decides what is left for the other ops to do.
+	Early bool
 }
 
 var (
@@ -204,6 +216,14 @@ type itemEnvelope struct {
 	commits   []ItemCommit
 	errs      []string
 	attempted bool // at least one op computed something (vs all skipped)
+	// wrote: something of this item was already written, by a now request.
+	wrote   bool
+	details []string
+
+	// A request to run now and report back, not an item: a worker that needs
+	// something written before it goes on with its item.
+	now  func() error
+	done chan error
 }
 
 // runItemOps is the unified runner: resolve items, prepare ops, fan out
@@ -226,6 +246,7 @@ func runItemOps(j *jobqueue.Job, q *jobqueue.Queue, opIDs []string, prefixed boo
 		q.ErrorJob(j.ID)
 		return fmt.Errorf("no valid operations in %v", opIDs)
 	}
+	sort.SliceStable(ops, func(a, b int) bool { return ops[a].Early && !ops[b].Early })
 
 	shared := ParseOptions(j, sharedItemOptions)
 	overwrite, _ := shared["overwrite"].(bool)
@@ -389,6 +410,22 @@ func runItemOps(j *jobqueue.Job, q *jobqueue.Queue, opIDs []string, prefixed boo
 	commitCh := make(chan itemEnvelope, workers*2)
 	pausedRequested := false
 
+	// writeNow has the committer run fn before the worker goes on.
+	writeNow := func(fn func() error) error {
+		done := make(chan error, 1)
+		commitCh <- itemEnvelope{now: fn, done: done}
+		return <-done
+	}
+	// Entries with the same bytes share what is worked out from them. The
+	// first worker to need a result for a content works it out, and its
+	// commit copies it to the content's other entries.
+	contents := media.HasContentColumns(q.Db)
+	type claim struct {
+		content int64
+		op      string
+	}
+	var claims sync.Map // claim -> the path being worked on
+
 	// Feeder: stops at cancel or pause request. Pausing between items is what
 	// makes pause lossless — in-flight items still drain through the committer.
 	go func() {
@@ -465,6 +502,17 @@ func runItemOps(j *jobqueue.Job, q *jobqueue.Queue, opIDs []string, prefixed boo
 					localPath, localCleanup, localized = lp, cl, true
 					return nil
 				}
+				// The item's content, looked up when an op first asks: after
+				// the early ops, which is when it is known.
+				var content int64
+				var copies, changed, looked bool
+				contentOfItem := func() (int64, bool) {
+					if !looked {
+						looked = true
+						content, copies, changed = contentAsSeen(q.Db, path)
+					}
+					return content, copies
+				}
 				for i, op := range ops {
 					if ctx.Err() != nil {
 						break
@@ -474,6 +522,32 @@ func runItemOps(j *jobqueue.Job, q *jobqueue.Queue, opIDs []string, prefixed boo
 					}
 					if !overwrite && procs[i].SkipExisting != nil {
 						if has, herr := procs[i].SkipExisting(path); herr == nil && has {
+							continue
+						}
+					}
+					shares := procs[i].Shares
+					forget := false
+					if !contents || len(shares) == 0 {
+						shares = nil
+					} else if id, others := contentOfItem(); id == 0 {
+						shares = nil
+						forget = changed
+					} else {
+						// A copy may have it already.
+						if !overwrite && others && procs[i].SkipExisting != nil {
+							if werr := writeNow(func() error { return attachResults(q.Db, path, shares) }); werr != nil {
+								env.errs = append(env.errs, fmt.Sprintf("%s: %v", op.ID, werr))
+							} else if has, herr := procs[i].SkipExisting(path); herr == nil && has {
+								env.wrote = true
+								env.details = append(env.details, op.ID+": taken from a copy")
+								continue
+							}
+						}
+						// Or one is being worked on, and its result will come here.
+						// An op that doesn't apply to that one's kind of file won't
+						// have run for it.
+						at, taken := claims.LoadOrStore(claim{id, op.ID}, path)
+						if first := at.(string); taken && first != path && (op.Applies == nil || op.Applies(first)) {
 							continue
 						}
 					}
@@ -490,8 +564,40 @@ func runItemOps(j *jobqueue.Job, q *jobqueue.Queue, opIDs []string, prefixed boo
 						continue
 					}
 					env.attempted = true
-					if result != nil {
+					if result == nil {
+						continue
+					}
+					if shares != nil {
+						own := result.Commit
+						result.Commit = func() error {
+							if own != nil {
+								if err := own(); err != nil {
+									return err
+								}
+							}
+							return shareResults(q.Db, path, shares, overwrite)
+						}
+					} else if own := result.Commit; forget && own != nil {
+						result.Commit = func() error {
+							if err := own(); err != nil {
+								return err
+							}
+							return forgetContent(q.Db, path)
+						}
+					}
+					if !op.Early {
 						env.commits = append(env.commits, *result)
+						continue
+					}
+					if result.Commit != nil {
+						if werr := writeNow(result.Commit); werr != nil {
+							env.errs = append(env.errs, "write failed: "+werr.Error())
+							continue
+						}
+					}
+					env.wrote = true
+					if result.Detail != "" {
+						env.details = append(env.details, result.Detail)
 					}
 				}
 				localCleanup()
@@ -509,7 +615,16 @@ func runItemOps(j *jobqueue.Job, q *jobqueue.Queue, opIDs []string, prefixed boo
 	go func() {
 		defer close(committerDone)
 		for env := range commitCh {
-			wrote := false
+			if env.now != nil {
+				env.done <- retryLocked(ctx, env.now)
+				continue
+			}
+			wrote := env.wrote
+			if verbose {
+				for _, d := range env.details {
+					q.PushJobStdout(j.ID, fmt.Sprintf("  %s: %s", filepath.Base(env.path), d))
+				}
+			}
 			for _, c := range env.commits {
 				if c.Commit != nil {
 					if cerr := retryLocked(ctx, c.Commit); cerr != nil {

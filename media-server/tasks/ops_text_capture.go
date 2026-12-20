@@ -134,6 +134,7 @@ func prepareTextCaptureOp(run *ItemRun) (*ItemProcessor, error) {
 	maxTokens = min(maxTokens, textCaptureMaxTokensLimit)
 	return &ItemProcessor{
 		SkipExisting: func(path string) (bool, error) { return hasExistingMetadata(db, path, "transcript") },
+		Shares:       []sharedResult{storedTextResult("transcript", ProgressTranscript)},
 		Process: func(ctx context.Context, path, localPath string) (*ItemCommit, error) {
 			var finish string
 			text, err := imageText(ctx, q, jobID, localPath, textRequest{

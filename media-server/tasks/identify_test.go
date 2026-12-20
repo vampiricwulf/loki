@@ -194,12 +194,13 @@ func results(t *testing.T, db *sql.DB, path string) {
 		`INSERT OR IGNORE INTO category (label) VALUES ('Suggested'), ('General')`,
 		`INSERT INTO media_tag_by_category (media_path, tag_label, category_label, time_stamp) VALUES (?1, 'cat', 'Suggested', 0), (?1, 'mine', 'General', 0)`,
 		`UPDATE media SET width = 10, height = 20, description = 'a cat' WHERE path = ?1`,
-		`INSERT INTO face_scan (media_path, model, face_count, scanned_at) VALUES (?1, 'm', 1, 1)`,
-		`INSERT INTO face (media_path, model, frame_ts, bbox_x, bbox_y, bbox_w, bbox_h, det_score, vector, created_at) VALUES (?1, 'm', 0, 0, 0, 1, 1, 1, x'00', 1)`,
 	} {
 		if _, err := db.Exec(stmt, path); err != nil {
 			t.Fatalf("%s: %v", stmt, err)
 		}
+	}
+	if _, err := media.ReplaceFaces(db, path, "m", []media.NewFace{{W: 1, H: 1, Score: 1, Vec: []float32{1, 0}}}, 1); err != nil {
+		t.Fatal(err)
 	}
 	if err := media.UpsertEmbedding(db, path, "m", []float32{1, 0}, 1); err != nil {
 		t.Fatal(err)

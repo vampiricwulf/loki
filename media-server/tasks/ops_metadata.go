@@ -56,6 +56,7 @@ func registerBuiltinItemOps() {
 		ID:          "hash",
 		Name:        "Hash + Size",
 		Options:     hashOptions,
+		Early:       true,
 		Concurrency: func() int { return 4 },
 		Prepare:     prepareHashOp,
 	})
@@ -88,6 +89,7 @@ func prepareDescribeOp(run *ItemRun) (*ItemProcessor, error) {
 
 	return &ItemProcessor{
 		SkipExisting: func(path string) (bool, error) { return hasExistingMetadata(db, path, "description") },
+		Shares:       []sharedResult{storedTextResult("description", ProgressDescription)},
 		Process: func(ctx context.Context, path, localPath string) (*ItemCommit, error) {
 			description, err := describeFile(ctx, q, jobID, localPath, model, prompt)
 			if err != nil {
@@ -123,6 +125,7 @@ func prepareTranscribeOp(run *ItemRun) (*ItemProcessor, error) {
 
 	return &ItemProcessor{
 		SkipExisting: func(path string) (bool, error) { return hasExistingMetadata(db, path, "transcript") },
+		Shares:       []sharedResult{storedTextResult("transcript", ProgressTranscript)},
 		Process: func(ctx context.Context, path, localPath string) (*ItemCommit, error) {
 			transcript, err := generateTranscriptWithFasterWhisper(ctx, q, jobID, localPath)
 			if err != nil {
@@ -370,6 +373,7 @@ func prepareDimensionsOp(run *ItemRun) (*ItemProcessor, error) {
 
 	return &ItemProcessor{
 		SkipExisting: func(path string) (bool, error) { return hasExistingDimensions(db, path) },
+		Shares:       []sharedResult{dimensionsResult()},
 		Process: func(ctx context.Context, path, localPath string) (*ItemCommit, error) {
 			var width, height int
 			var err error
