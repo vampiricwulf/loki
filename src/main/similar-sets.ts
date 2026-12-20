@@ -33,11 +33,16 @@ const CENSOR_LEVEL_SQL = `SELECT media_path, CASE
 // 3.41, which has no ORDER BY inside an aggregate: the window's running list
 // is whole at the set's last file.
 // `copies` goes with `sets`: the place in the set of the first file with the
-// same hash and size. A file that was never hashed is like no other.
+// same hash and size, and the same hash of the whole file where the server
+// read it to the end (`whole`: the column of its `content` table, or '' for a
+// library from before that). A file that was never hashed is like no other.
 // `matches` is the same for the first file with the same look, as the job
 // numbered it, and the same censor level; a look of 0 is like no other.
 // `look` is the column, or 0 for a table from before the job recorded it.
-const setsSQL = (look: string) => `SELECT json_group_array(json(paths)) AS sets,
+const setsSQL = (
+  look: string,
+  content: boolean
+) => `SELECT json_group_array(json(paths)) AS sets,
   json_group_array(json(firsts)) AS copies,
   json_group_array(json(likes)) AS matches
 FROM (
@@ -47,15 +52,17 @@ FROM (
     place, files
   FROM (SELECT set_id, path, place, files,
     CASE WHEN hash <> '' AND size > 0
-      THEN MIN(place) OVER (PARTITION BY set_id, hash, size) ELSE place END AS first,
+      THEN MIN(place) OVER (PARTITION BY set_id, hash, size, whole) ELSE place END AS first,
     CASE WHEN look <> 0
       THEN MIN(place) OVER (PARTITION BY set_id, look, level) ELSE place END AS first_like
   FROM (
     SELECT s.set_id, s.media_path AS path, m.hash, m.size,
+      ${content ? "COALESCE(ct.whole, '')" : "''"} AS whole,
       ${look} AS look, COALESCE(c.level, 0) AS level,
       ROW_NUMBER() OVER ranked AS place,
       COUNT(*) OVER (PARTITION BY s.set_id) AS files
     FROM similar_member s JOIN media m ON m.path = s.media_path
+    ${content ? 'LEFT JOIN content ct ON ct.id = m.content_id' : ''}
     LEFT JOIN (${CENSOR_LEVEL_SQL}) c ON c.media_path = s.media_path
     WINDOW ranked AS (PARTITION BY s.set_id ORDER BY
       COALESCE(c.level, 0),
@@ -90,7 +97,11 @@ export const loadSimilarSets = (db: Connection) => async () => {
   const look = await db.get(
     `SELECT COUNT(*) AS n FROM pragma_table_info('similar_member') WHERE name = 'look'`
   );
-  const row = await db.get(setsSQL(look?.n ? 's.look' : '0'));
+  const content = await db.get(
+    `SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'content')
+      + (SELECT COUNT(*) FROM pragma_table_info('media') WHERE name = 'content_id') AS n`
+  );
+  const row = await db.get(setsSQL(look?.n ? 's.look' : '0', content?.n === 2));
   return {
     runAt: state.runAt,
     threshold: state.threshold,

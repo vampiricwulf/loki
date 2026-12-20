@@ -13440,7 +13440,9 @@ paths:
                     description: >-
                       For each path in `sets`, the place in its set (from 0) of the first file with the
                       same contents: its own place if there is none before it. Contents are compared by
-                      stored hash and size, and a file without a hash is like no other.
+                      stored hash and size, and a file without a hash is like no other. The hash covers
+                      the first 3 MB: two larger files that the Hash step found to start the same and
+                      end differently are not copies.
                     items:
                       type: array
                       items:
@@ -13524,8 +13526,9 @@ paths:
                         copyOf:
                           type: string
                           description: >-
-                            The first file with the same stored hash and size: the one asked about, or
-                            an item before this one. Left out if there is none.
+                            The first file with the same stored hash and size, compared as for
+                            `copies` of the stored sets: the one asked about, or an item before this
+                            one. Left out if there is none.
                         matchOf:
                           type: string
                           description: >-

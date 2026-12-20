@@ -156,6 +156,41 @@ test('copies name the first file with the same hash and size in the set', async 
   expect(copies[two]).toEqual([0, 0]);
 });
 
+// The hash covers only the start of a large file. The media server's Hash
+// step gives files with the same bytes one content number, and reads large
+// ones to the end when they start alike.
+test('copies are told apart by the whole file once the server identified them', async () => {
+  await tables();
+  await db.run("INSERT INTO similar_state VALUES (1, 'm', 98, 1)");
+  await db.run('ALTER TABLE media ADD COLUMN content_id INTEGER');
+  await db.run(
+    'CREATE TABLE content (id INTEGER PRIMARY KEY, size INTEGER, head TEXT, whole TEXT)'
+  );
+  await db.run(
+    "INSERT INTO content VALUES (1, 9, 'h', 'w1'), (2, 9, 'h', 'w2'), (3, 9, 'h', '')"
+  );
+  const files: [string, number | null][] = [
+    ['a', 1],
+    ['b', 1],
+    ['c', 2],
+    // No whole-file hash on record, and never identified: by hash and size.
+    ['d', 3],
+    ['e', null],
+    ['f', null],
+  ];
+  for (const [path, content] of files) {
+    await add(path, 1, [10, 10, 9]); // eslint-disable-line no-await-in-loop
+    // eslint-disable-next-line no-await-in-loop
+    await db.run("UPDATE media SET hash = 'h', content_id = ? WHERE path = ?", [
+      content,
+      path,
+    ]);
+  }
+  const { sets, copies } = await load();
+  expect(sets[0]).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+  expect(copies[0]).toEqual([0, 0, 2, 3, 3, 3]);
+});
+
 test('each set lists the most pixels first, then the bigger file, then the shorter path', async () => {
   await tables();
   await db.run("INSERT INTO similar_state VALUES (1, 'm', 98, 1700000000)");

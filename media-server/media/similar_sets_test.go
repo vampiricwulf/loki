@@ -149,3 +149,43 @@ func TestMovePathOntoAStaleSimilarRow(t *testing.T) {
 		t.Errorf("sets = %v, want %v", got, want)
 	}
 }
+
+// Two large files can start the same and end differently: the hash covers
+// only the start. Once they are identified (content.go) the library knows.
+func TestCopiesAreToldApartByTheWholeFile(t *testing.T) {
+	paths := []string{"/a.png", "/b.png", "/c.png", "/d.png", "/e.png", "/f.png"}
+	db := similarDB(t, paths)
+	for _, stmt := range []string{
+		`UPDATE media SET hash = 'h', size = 9000000`,
+		// a and b are one content; c starts the same and is another; d has no
+		// whole-file hash on record yet; e and f were never identified.
+		`INSERT INTO content (id, size, head, whole) VALUES (1, 9000000, 'h', 'w1'), (2, 9000000, 'h', 'w2'), (3, 9000000, 'h', '')`,
+		`UPDATE media SET content_id = 1 WHERE path IN ('/a.png', '/b.png')`,
+		`UPDATE media SET content_id = 2 WHERE path = '/c.png'`,
+		`UPDATE media SET content_id = 3 WHERE path = '/d.png'`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	view, err := SimilarSets(context.Background(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := map[string]string{}
+	for i, at := range view.Copies[0] {
+		if at != i {
+			first[view.Sets[0][i]] = view.Sets[0][at]
+		}
+	}
+	// What isn't identified yet goes by hash and size, as before, and that
+	// includes a content nobody read to the end.
+	want := map[string]string{"/b.png": "/a.png", "/e.png": "/d.png", "/f.png": "/d.png"}
+	if !reflect.DeepEqual(first, want) {
+		t.Errorf("the stored sets name %v as copies, want %v", first, want)
+	}
+	live, err := CopyOf(context.Background(), db, paths)
+	if err != nil || !reflect.DeepEqual(live, want) {
+		t.Errorf("looked up live: %v (%v), want %v", live, err, want)
+	}
+}

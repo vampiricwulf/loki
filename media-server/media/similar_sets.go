@@ -175,8 +175,9 @@ const censorLevelGroup = `)
 // similarSetsSQL ranks each set: least censored, then most pixels, then the larger file, then the
 // shorter path. The join drops files the desktop app removed, which knows
 // nothing of this table. src/main/similar-sets.ts holds the same query.
-const similarSetsSQL = `SELECT s.set_id, s.media_path, COALESCE(m.hash, ''), COALESCE(m.size, 0), s.look, COALESCE(c.level, 0)
+const similarSetsSQL = `SELECT s.set_id, s.media_path, COALESCE(m.hash, ''), COALESCE(m.size, 0), COALESCE(ct.whole, ''), s.look, COALESCE(c.level, 0)
 	FROM similar_member s JOIN media m ON m.path = s.media_path
+	LEFT JOIN content ct ON ct.id = m.content_id
 	LEFT JOIN (` + censorLevelSQL + `) c ON c.media_path = s.media_path
 	ORDER BY s.set_id, COALESCE(c.level, 0), COALESCE(m.width, 0) * COALESCE(m.height, 0) DESC,
 		COALESCE(m.size, 0) DESC, LENGTH(s.media_path), s.media_path`
@@ -216,7 +217,7 @@ func SimilarSets(ctx context.Context, db *sql.DB) (SimilarSetsView, error) {
 		var p string
 		var c contents
 		var l look
-		if err := rows.Scan(&id, &p, &c.hash, &c.size, &l.number, &l.censored); err != nil {
+		if err := rows.Scan(&id, &p, &c.hash, &c.size, &c.whole, &l.number, &l.censored); err != nil {
 			return view, err
 		}
 		if id != current {
@@ -342,10 +343,16 @@ func MatchOf(ctx context.Context, db *sql.DB, model string, paths []string, minS
 }
 
 // contents is what the library knows a file's contents by: the hash covers
-// the first 3 MB. That is enough to leave a file out of a view, not to act on.
+// the first 3 MB, and whole is the hash of all of it where the file was read
+// to the end, which happens when two large files start the same (content.go).
+// The entries of one content agree on all three, and two contents with the
+// same hash and size differ in whole. An entry that was never identified has
+// none, and goes by hash and size as before content numbers. That is enough
+// to leave a file out of a view, not to act on.
 type contents struct {
-	hash string
-	size int64
+	hash  string
+	size  int64
+	whole string
 }
 
 // known is false before the file was hashed; such a file is like no other.
@@ -358,7 +365,8 @@ func CopyOf(ctx context.Context, db *sql.DB, paths []string) (map[string]string,
 	for i, p := range paths {
 		args[i] = p
 	}
-	rows, err := db.QueryContext(ctx, `SELECT path, COALESCE(hash, ''), COALESCE(size, 0) FROM media WHERE path IN (`+
+	rows, err := db.QueryContext(ctx, `SELECT m.path, COALESCE(m.hash, ''), COALESCE(m.size, 0), COALESCE(ct.whole, '')
+		FROM media m LEFT JOIN content ct ON ct.id = m.content_id WHERE m.path IN (`+
 		strings.TrimSuffix(strings.Repeat("?,", len(paths)), ",")+`)`, args...)
 	if err != nil {
 		return nil, err
@@ -368,7 +376,7 @@ func CopyOf(ctx context.Context, db *sql.DB, paths []string) (map[string]string,
 	for rows.Next() {
 		var p string
 		var c contents
-		if err := rows.Scan(&p, &c.hash, &c.size); err != nil {
+		if err := rows.Scan(&p, &c.hash, &c.size, &c.whole); err != nil {
 			return nil, err
 		}
 		of[p] = c
