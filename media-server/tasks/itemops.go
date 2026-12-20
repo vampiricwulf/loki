@@ -731,10 +731,52 @@ func processTaskOptions() []TaskOption {
 			Description: "Comma-separated operations to apply to each file, together, in one pass"},
 	}
 	opts = append(opts, sharedItemOptions...)
+	opts = append(opts, processFollowUps...)
 	for _, id := range ids {
 		opts = append(opts, prefixedOpOptions(itemOps[id])...)
 	}
 	return opts
+}
+
+// processFollowUps are the library-wide jobs Process can queue when its files
+// are done. They are jobs of their own and not part of the pass: Speed Up
+// Searches holds the database for minutes and has the queue to itself, and
+// each reports its own progress.
+var processFollowUps = []TaskOption{
+	{Name: "group-similar", Label: "Group similar files", Type: "bool",
+		Description: "When the files are done, queue Group Similar Files, so the viewer has its groups of near-identical images ready"},
+	{Name: "search-indexes", Label: "Speed up searches", Type: "bool",
+		Description: "When the files are done, queue Speed Up Searches (after Group Similar Files, if that is ticked too)"},
+}
+
+// queueProcessFollowUps queues what was ticked, the second after the first. A
+// job of the kind that is already waiting is not queued again.
+func queueProcessFollowUps(j *jobqueue.Job, q *jobqueue.Queue) {
+	vals := ParseOptions(j, processFollowUps)
+	waiting := func(command string) string {
+		for _, other := range q.GetJobs() {
+			if other.Command == command && other.State == jobqueue.StatePending {
+				return other.ID
+			}
+		}
+		return ""
+	}
+	var after []string
+	for _, o := range processFollowUps {
+		if on, _ := vals[o.Name].(bool); !on {
+			continue
+		}
+		id := waiting(o.Name)
+		if id == "" {
+			var err error
+			if id, err = q.AddJob("", o.Name, nil, "", after); err != nil {
+				q.PushJobStdout(j.ID, fmt.Sprintf("Could not queue %s: %v", o.Label, err))
+				continue
+			}
+			q.PushJobStdout(j.ID, fmt.Sprintf("Queued: %s", o.Label))
+		}
+		after = []string{id}
+	}
 }
 
 // processTask runs the selected ops as one combined pass: each file is
@@ -749,5 +791,9 @@ func processTask(j *jobqueue.Job, q *jobqueue.Queue, mu *sync.Mutex) error {
 			opIDs = append(opIDs, id)
 		}
 	}
-	return runItemOps(j, q, opIDs, true)
+	if err := runItemOps(j, q, opIDs, true); err != nil {
+		return err
+	}
+	queueProcessFollowUps(j, q)
+	return nil
 }
