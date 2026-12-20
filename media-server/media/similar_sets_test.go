@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"reflect"
+	"sort"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -57,6 +58,35 @@ func TestSimilarSetsPutTheSharpestFirst(t *testing.T) {
 	want := [][]string{{"tall.png", "big.png", "long-name.png", "big-light.png", "small.png", "unknown.png"}}
 	if got := setsOf(t, db); !reflect.DeepEqual(got, want) {
 		t.Errorf("sets = %v, want %v", got, want)
+	}
+}
+
+// The job forms a set around the file SimilarRanks puts first, and the set is
+// listed as the file SimilarSets puts first: the same file, whatever decides.
+func TestSimilarRanksAgreeWithTheOrderOfASet(t *testing.T) {
+	files := []string{"unknown.png", "small.png", "long-name.png", "big-light.png", "big.png", "bih.png", "z.png", "tall.png", "covered.png", "steamy.png"}
+	db := similarDB(t, files)
+	for p, f := range map[string][3]int{
+		"small.png": {100, 100, 9000}, "long-name.png": {2000, 1000, 500}, "big.png": {2000, 1000, 500}, "bih.png": {2000, 1000, 500}, "z.png": {2000, 1000, 500},
+		"big-light.png": {2000, 1000, 400}, "tall.png": {1000, 2100, 10}, "covered.png": {9000, 9000, 9000}, "steamy.png": {9000, 9000, 9000},
+	} {
+		if _, err := db.Exec(`UPDATE media SET width=?, height=?, size=? WHERE path=?`, f[0], f[1], f[2], p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(`INSERT INTO media_tag_by_category (media_path, tag_label, category_label) VALUES
+		('covered.png', 'bar censor', 'Suggested'), ('steamy.png', 'steam censor', 'Suggested')`); err != nil {
+		t.Fatal(err)
+	}
+	ranks, err := SimilarRanks(context.Background(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byRank := append([]string(nil), files...)
+	sort.Slice(byRank, func(a, b int) bool { return ranks[byRank[a]] < ranks[byRank[b]] })
+	want := []string{"tall.png", "z.png", "big.png", "bih.png", "long-name.png", "big-light.png", "small.png", "unknown.png", "steamy.png", "covered.png"}
+	if got := setsOf(t, db); len(ranks) != len(files) || !reflect.DeepEqual(got, [][]string{want}) || !reflect.DeepEqual(byRank, want) {
+		t.Errorf("the set is %v, by rank it is %v; want both %v", got, byRank, want)
 	}
 }
 

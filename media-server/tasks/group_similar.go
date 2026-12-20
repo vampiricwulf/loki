@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"sort"
 	"sync"
+	"sync/atomic"
 
 	"github.com/stevecastle/shrike/embedindex"
 	"github.com/stevecastle/shrike/embedvec"
@@ -22,7 +24,7 @@ import (
 // Grouping near-identical images, so that the viewer can show one library
 // item per picture. Unlike find-duplicates nothing here is up for review or
 // merging, and unlike it every run compares the whole library and starts
-// over: that takes a minute or two for several hundred thousand images, and
+// over: that takes about a minute for several hundred thousand images, and
 // it is what lets a new image join an old one that had no match before.
 
 const (
@@ -31,9 +33,9 @@ const (
 	// pictures that merely share a style would hide each other.
 	groupSimilarLowest = 80.0
 	groupSimilarRecall = 0.999
-	// A group's members only have to resemble its first file, so a pair that
-	// hashing misses splits a group. Enough tables to make that rare: more
-	// of them cost less time than larger buckets do.
+	// Two look-alikes that never share a bucket are never compared, unless
+	// other files link them. Enough tables to make that rare: more of them
+	// cost less time than larger buckets do.
 	groupSimilarMaxTables = 192
 	// groupSimilarFewerBits is how far the buckets may grow, each bit less
 	// doubling them, to keep within that many tables.
@@ -52,7 +54,17 @@ const (
 	blankScore = 0.98
 	// similarNearLimit caps one image's look-alikes.
 	similarNearLimit = 100
+	// similarBucketsAtOnce is how many buckets a goroutine takes at a time.
+	similarBucketsAtOnce = 64
+	// similarScanAlone is the number of files up to which one goroutine
+	// compares them with a group's best file faster than several would.
+	similarScanAlone = 4096
 )
+
+// similarChainMost is the longest chain of look-alikes in which every pair is
+// compared: the work grows with the square of the length. A variable for the
+// tests.
+var similarChainMost = 16384
 
 var groupSimilarOptions = []TaskOption{
 	{Name: "threshold", Label: "Similarity (%)", Type: "number",
@@ -66,6 +78,9 @@ type similarItem struct {
 	// without recorded dimensions.
 	shape    int
 	hasShape bool
+	// rank is the file's place among all files in the order that picks the
+	// one a set is listed as (media.SimilarRanks): the lower, the better.
+	rank int
 }
 
 func groupSimilarTask(j *jobqueue.Job, q *jobqueue.Queue, mu *sync.Mutex) error {
@@ -109,6 +124,15 @@ func groupSimilar(ctx context.Context, j *jobqueue.Job, q *jobqueue.Queue, say f
 	if err != nil {
 		return err
 	}
+	// Which file of a group the library will list, before there are groups.
+	ranks, err := media.SimilarRanks(ctx, q.Db)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		items[i].rank = ranks[items[i].path]
+	}
+	ranks = nil
 	// The vectors run to gigabytes on a large library.
 	defer debug.FreeOSMemory()
 	total := len(items)
@@ -275,89 +299,308 @@ func isBlank(vec []float32, blanks [][]float32) bool {
 	return false
 }
 
-// clusterSimilar groups items around centres: a file joins the first centre
-// it is at least minScore similar to, and never through another member, so a
-// group can't creep along a chain of look-alikes. Candidates come from the
-// same hashing as find-duplicates; every one is checked exactly.
+// clusterSimilar groups items around the file each group will be listed as.
+// Going from the best file down, a file that is in no group yet takes every
+// other such file that is at least minScore similar to it. So a group's files
+// all look like the one that stands for it, a group can't creep along a chain
+// of look-alikes, and no listed file looks like another listed file: the side
+// bar would show it there, and the list once more.
+//
+// Hashing only decides what gets compared. similarChains links the files that
+// are similar and share a bucket, and the taking happens within each chain of
+// links. In a chain of up to similarChainMost files every pair is compared;
+// the files of longer ones go through the buckets again (groupLongChains).
 func clusterSimilar(ctx context.Context, items []similarItem, minScore float32, progress func(done, of int)) ([][]string, error) {
-	n := len(items)
-	if n < 2 {
+	if len(items) < 2 {
 		return nil, ctx.Err()
 	}
-	dim := len(items[0].vec)
-	mean := make([]float32, dim)
+	hashing := newSimilarHashing(items, minScore)
+	chains, err := hashing.chains(ctx, items, minScore, progress)
+	if err != nil {
+		return nil, err
+	}
+	best := func(chain []int32) {
+		sort.Slice(chain, func(a, b int) bool {
+			x, y := chain[a], chain[b]
+			return items[x].rank < items[y].rank || (items[x].rank == items[y].rank && x < y)
+		})
+	}
+	var sets [][]string
+	var long []int32
+	var like []bool
+	for _, chain := range chains {
+		if len(chain) > similarChainMost {
+			long = append(long, chain...)
+			continue
+		}
+		best(chain)
+		for len(chain) > 1 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			first, rest := items[chain[0]], chain[1:]
+			like = append(like[:0], make([]bool, len(rest))...)
+			scan := func(lo, hi int) {
+				for k := lo; k < hi; k++ {
+					// Not "less than": a broken vector's NaN matches nothing.
+					like[k] = dotf(first.vec, items[rest[k]].vec) >= minScore
+				}
+			}
+			if len(rest) < similarScanAlone {
+				scan(0, len(rest))
+			} else {
+				parallelRange(len(rest), scan)
+			}
+			set := []string{first.path}
+			left := rest[:0]
+			for k, u := range rest {
+				if like[k] {
+					set = append(set, items[u].path)
+				} else {
+					left = append(left, u)
+				}
+			}
+			if len(set) > 1 {
+				sets = append(sets, set)
+			}
+			chain = left
+		}
+	}
+	if len(long) > 0 {
+		best(long)
+		more, err := hashing.groupLongChains(ctx, items, long, minScore, progress)
+		if err != nil {
+			return nil, err
+		}
+		sets = append(sets, more...)
+	}
+	return sets, nil
+}
+
+// similarHashing is the tables one run hashes its items into. Every walk
+// through them makes the same tables.
+type similarHashing struct {
+	bits, tables int
+	mean         []float32
+}
+
+func newSimilarHashing(items []similarItem, minScore float32) similarHashing {
+	n := len(items)
+	mean := make([]float32, len(items[0].vec))
 	for _, it := range items {
 		for d, x := range it.vec {
 			mean[d] += x / float32(n)
 		}
 	}
 	bits, tables := similarPlan(n, minScore, dotf(mean, mean))
+	return similarHashing{bits: bits, tables: tables, mean: mean}
+}
+
+// each calls fn with every table in turn, and stops when ctx is done.
+func (h similarHashing) each(ctx context.Context, progress func(done, of int), fn func(t int, family lshTable)) error {
 	rng := rand.New(rand.NewSource(groupSimilarSeed))
-	group := make([]int, n) // 1-based; 0 = none
-	var centre []int        // centre[g-1] = the item group g formed around
-	hashes := make([]uint32, n)
-	order := make([]int, n)
-	for t := 0; t < tables; t++ {
-		progress(t, tables)
-		family := newLSHTable(rng, bits, dim, mean)
+	for t := 0; t < h.tables; t++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		progress(t, h.tables)
+		fn(t, newLSHTable(rng, h.bits, len(h.mean), h.mean))
+	}
+	progress(h.tables, h.tables)
+	return ctx.Err()
+}
+
+// chains links the items that share a bucket and are at least minScore
+// similar. It returns the chains of links with two files or more, each in the
+// items' order.
+func (h similarHashing) chains(ctx context.Context, items []similarItem, minScore float32, progress func(done, of int)) ([][]int32, error) {
+	n := len(items)
+	// first[i] is the first item of i's chain, kept exact between tables so
+	// that the buckets can be read from many goroutines.
+	first := make([]int32, n)
+	for i := range first {
+		first[i] = int32(i)
+	}
+	find := func(i int32) int32 {
+		for first[i] != i {
+			i = first[i]
+		}
+		return i
+	}
+	keys := make([]uint64, n) // hash, then index: sorted, a bucket is a run
+	err := h.each(ctx, progress, func(_ int, family lshTable) {
 		parallelRange(n, func(lo, hi int) {
 			for i := lo; i < hi; i++ {
-				hashes[i] = family.hash(items[i].vec)
+				keys[i] = uint64(family.hash(items[i].vec))<<32 | uint64(i)
 			}
 		})
-		for i := range order {
-			order[i] = i
+		slices.Sort(keys)
+		for _, l := range similarLinks(ctx, items, keys, first, minScore) {
+			a, b := find(l[0]), find(l[1])
+			if a != b {
+				first[max(a, b)] = min(a, b)
+			}
 		}
-		sort.Slice(order, func(a, b int) bool {
-			x, y := order[a], order[b]
-			return hashes[x] < hashes[y] || (hashes[x] == hashes[y] && x < y)
-		})
-		for lo := 0; lo < n; {
-			hi := lo + 1
-			for hi < n && hashes[order[hi]] == hashes[order[lo]] {
-				hi++
-			}
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			bucket := order[lo:hi]
-			join := func(a int, rest []int) {
-				for _, u := range rest {
-					// Not "less than": a broken vector's NaN matches nothing.
-					if group[u] != 0 || u == a || !(dotf(items[a].vec, items[u].vec) >= minScore) {
-						continue
-					}
-					if group[a] == 0 {
-						centre = append(centre, a)
-						group[a] = len(centre)
-					}
-					group[u] = group[a]
-				}
-			}
-			for _, a := range bucket {
-				if g := group[a]; g != 0 && centre[g-1] == a {
-					join(a, bucket)
-				}
-			}
-			for i, a := range bucket {
-				if i%64 == 0 && ctx.Err() != nil {
-					return nil, ctx.Err()
-				}
-				if group[a] == 0 {
-					join(a, bucket[i+1:])
-				}
-			}
-			lo = hi
+		// A chain's first item is the lowest, so one pass settles the rest.
+		for i, f := range first {
+			first[i] = first[f]
 		}
+	})
+	if err != nil {
+		return nil, err
 	}
-	progress(tables, tables)
-	sets := make([][]string, len(centre))
-	for i, g := range group {
-		if g != 0 {
-			sets[g-1] = append(sets[g-1], items[i].path)
+	at := make([]int32, n) // 1-based place in chains; 0 = none yet
+	var chains [][]int32
+	for i, f := range first {
+		if int(f) == i {
+			continue
+		}
+		if at[f] == 0 {
+			chains = append(chains, []int32{f})
+			at[f] = int32(len(chains))
+		}
+		chains[at[f]-1] = append(chains[at[f]-1], int32(i))
+	}
+	return chains, nil
+}
+
+// groupLongChains forms the groups among files, which are the members of the
+// chains too long to compare every pair of, best file first. At a low
+// percentage most of a library can hang together in one chain.
+//
+// It keeps every table's buckets of these files, so that a file is compared
+// only with the ones it shares a bucket with: eight bytes for each file and
+// table, which is half as much again as the files' vectors at most.
+func (h similarHashing) groupLongChains(ctx context.Context, items []similarItem, files []int32, minScore float32, progress func(done, of int)) ([][]string, error) {
+	n := len(files)
+	// A file is known by its place in files from here on, so a lower number
+	// is a better file. order[t] is those numbers bucket after bucket, and
+	// bucket[t][f] is where f's bucket starts in it.
+	order, bucket := make([][]int32, h.tables), make([][]int32, h.tables)
+	keys := make([]uint64, n)
+	err := h.each(ctx, progress, func(t int, family lshTable) {
+		parallelRange(n, func(lo, hi int) {
+			for f := lo; f < hi; f++ {
+				keys[f] = uint64(family.hash(items[files[f]].vec))<<32 | uint64(f)
+			}
+		})
+		slices.Sort(keys)
+		order[t], bucket[t] = make([]int32, n), make([]int32, n)
+		start := 0
+		for k, key := range keys {
+			if key>>32 != keys[start]>>32 {
+				start = k
+			}
+			f := int32(uint32(key))
+			order[t][k], bucket[t][f] = f, int32(start)
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	var sets [][]string
+	taken := make([]bool, n)
+	seen := make([]int32, n) // the last file each was compared with, plus one
+	for f := range files {
+		if taken[f] {
+			continue
+		}
+		if f%1024 == 0 && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		first := items[files[f]]
+		set := []string{first.path}
+		for t := range order {
+			in, start := order[t], bucket[t][f]
+			for k := int(start); k < n && bucket[t][in[k]] == start; k++ {
+				// A better file that looked like this one has taken it.
+				g := in[k]
+				if int(g) <= f || taken[g] || seen[g] == int32(f)+1 {
+					continue
+				}
+				seen[g] = int32(f) + 1
+				// Not "less than": a broken vector's NaN matches nothing.
+				if dotf(first.vec, items[files[g]].vec) >= minScore {
+					taken[g] = true
+					set = append(set, items[files[g]].path)
+				}
+			}
+		}
+		if len(set) > 1 {
+			sets = append(sets, set)
 		}
 	}
 	return sets, nil
+}
+
+// similarLinks compares the items within each bucket of keys and returns the
+// similar pairs that first doesn't have in one chain yet, leaving out pairs
+// that the others it returns already tie together.
+func similarLinks(ctx context.Context, items []similarItem, keys []uint64, first []int32, minScore float32) [][2]int32 {
+	var buckets [][2]int // from, to
+	for lo := 0; lo < len(keys); {
+		hi := lo + 1
+		for hi < len(keys) && keys[hi]>>32 == keys[lo]>>32 {
+			hi++
+		}
+		if hi-lo > 1 {
+			buckets = append(buckets, [2]int{lo, hi})
+		}
+		lo = hi
+	}
+	workers := max(1, min(runtime.NumCPU(), len(buckets)))
+	found := make([][][2]int32, workers)
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			var tied []int32 // per bucket: the first member each is tied to
+			find := func(i int32) int32 {
+				for tied[i] != i {
+					tied[i] = tied[tied[i]]
+					i = tied[i]
+				}
+				return i
+			}
+			for ctx.Err() == nil {
+				from := int(next.Add(similarBucketsAtOnce)) - similarBucketsAtOnce
+				if from >= len(buckets) {
+					return
+				}
+				for _, b := range buckets[from:min(from+similarBucketsAtOnce, len(buckets))] {
+					members := keys[b[0]:b[1]]
+					tied = tied[:0]
+					for i := range members {
+						tied = append(tied, int32(i))
+					}
+					for i := range members {
+						x := int32(uint32(members[i]))
+						for k := i + 1; k < len(members); k++ {
+							y := int32(uint32(members[k]))
+							if first[x] == first[y] {
+								continue
+							}
+							a, c := find(int32(i)), find(int32(k))
+							// Not "less than": a broken vector's NaN matches nothing.
+							if a == c || !(dotf(items[x].vec, items[y].vec) >= minScore) {
+								continue
+							}
+							tied[max(a, c)] = min(a, c)
+							found[w] = append(found[w], [2]int32{x, y})
+						}
+					}
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+	var links [][2]int32
+	for _, f := range found {
+		links = append(links, f...)
+	}
+	return links
 }
 
 // similarPlan sizes the hashing for n images of which `common` is what they

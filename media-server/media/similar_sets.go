@@ -182,6 +182,30 @@ const similarSetsSQL = `SELECT s.set_id, s.media_path, COALESCE(m.hash, ''), COA
 	ORDER BY s.set_id, COALESCE(c.level, 0), COALESCE(m.width, 0) * COALESCE(m.height, 0) DESC,
 		COALESCE(m.size, 0) DESC, LENGTH(s.media_path), s.media_path`
 
+// SimilarRanks gives every file its place in the order similarSetsSQL puts a
+// set in, the best file first: the two ORDER BYs have to agree. The job forms
+// each set around the file that will stand for it, so it has to know that
+// order before there are sets.
+func SimilarRanks(ctx context.Context, db *sql.DB) (map[string]int, error) {
+	rows, err := db.QueryContext(ctx, `SELECT m.path FROM media m
+	LEFT JOIN (`+censorLevelSQL+`) c ON c.media_path = m.path
+	ORDER BY COALESCE(c.level, 0), COALESCE(m.width, 0) * COALESCE(m.height, 0) DESC,
+		COALESCE(m.size, 0) DESC, LENGTH(m.path), m.path`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ranks := map[string]int{}
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		ranks[p] = len(ranks)
+	}
+	return ranks, rows.Err()
+}
+
 // SimilarSets returns every set that still has two files or more.
 func SimilarSets(ctx context.Context, db *sql.DB) (SimilarSetsView, error) {
 	view := SimilarSetsView{Sets: [][]string{}, Copies: [][]int{}, Matches: [][]int{}}

@@ -20002,9 +20002,11 @@ tags:
   - name: Similar Images
     description: >-
       Sets of near-identical images, so that a viewer can show one library item per picture. The
-      `group-similar` task rebuilds them all on every run. Each set is a star around one image; a
-      path is in at most one set. Nothing is merged, deleted or put up for review: for that, see
-      Duplicate Candidates.
+      `group-similar` task rebuilds them all on every run. Each set is a star around its best file,
+      the one that comes first in it: every other file of the set is at least the run's percentage
+      similar to that one, and no two sets' best files are that similar to each other. A path is in
+      at most one set. Nothing is merged, deleted or put up for review: for that, see Duplicate
+      Candidates.
   - name: Duplicate Candidates
     description: >-
       A *duplicate group* is a cluster of media whose visual embeddings are at least a threshold

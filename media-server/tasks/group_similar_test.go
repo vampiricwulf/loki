@@ -247,6 +247,152 @@ func TestGroupSimilarIgnoresBrokenVectors(t *testing.T) {
 	}
 }
 
+// The library lists a group as its best file, and the side bar shows what
+// looks like the file on screen. A group therefore forms around its best
+// file: b is like both others, which are not like each other, and whichever
+// reason makes b the best, all three are one item.
+func TestGroupSimilarFormsAGroupAroundItsBestFile(t *testing.T) {
+	for name, setup := range map[string][]string{
+		"least censored": {
+			`UPDATE media SET width = 10, height = 10, size = 5`,
+			`UPDATE media SET width = 5 WHERE path = 'b.png'`,
+			`INSERT INTO media_tag_by_category (media_path, tag_label, category_label) VALUES ('a.png', 'mosaic censoring', 'Suggested'), ('c.png', 'bar censor', 'Suggested')`,
+		},
+		"most pixels": {`UPDATE media SET width = 10, height = 10, size = 5`, `UPDATE media SET width = 11 WHERE path = 'b.png'`},
+		"largest":     {`UPDATE media SET width = 10, height = 10, size = 5`, `UPDATE media SET size = 6 WHERE path = 'b.png'`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			q := newFindDuplicatesQueue(t, map[string][]float32{
+				"a.png": angled(0.985, 1), "b.png": {1, 0, 0, 0}, "c.png": angled(0.985, 2),
+				"other.png": {0, 0, 0, 1},
+			})
+			for _, stmt := range setup {
+				if _, err := q.Db.Exec(stmt); err != nil {
+					t.Fatal(err)
+				}
+			}
+			runGroupSimilar(t, q)
+			sets, view := similarSets(t, q.Db)
+			if want := [][]string{{"a.png", "b.png", "c.png"}}; !reflect.DeepEqual(sets, want) || view.Sets[0][0] != "b.png" {
+				t.Errorf("sets = %v, listed as %v; want %v listed as b.png", sets, view.Sets, want)
+			}
+		})
+	}
+}
+
+// With nothing else to go by the shorter path stands for a group, then the
+// earlier one.
+func TestGroupSimilarFormsAGroupAroundTheShorterPath(t *testing.T) {
+	// 98.5% like the unit vector along base, leaning along axis: two that
+	// lean along different axes are 97% alike, under the default 98%.
+	lean := func(base, axis int) []float32 {
+		v := make([]float32, 8)
+		v[base], v[axis] = 0.985, float32(math.Sqrt(1-0.985*0.985))
+		if axis == base {
+			v[base] = 1
+		}
+		return v
+	}
+	q := newFindDuplicatesQueue(t, map[string][]float32{
+		"aa.png": lean(0, 1), "b.png": lean(0, 0), "cc.png": lean(0, 2),
+		"p1.png": lean(4, 5), "p0.png": lean(4, 4), "p2.png": lean(4, 6),
+	})
+	runGroupSimilar(t, q)
+	sets, _ := similarSets(t, q.Db)
+	if want := [][]string{{"aa.png", "b.png", "cc.png"}, {"p0.png", "p1.png", "p2.png"}}; !reflect.DeepEqual(sets, want) {
+		t.Errorf("sets = %v, want %v", sets, want)
+	}
+}
+
+// longChains makes every chain of look-alikes count as too long to compare
+// every pair of, until the test ends.
+func longChains(t *testing.T) {
+	most := similarChainMost
+	similarChainMost = 1
+	t.Cleanup(func() { similarChainMost = most })
+}
+
+// No file that is listed looks like another that is listed: it would be in
+// that one's side bar and in the list as well.
+func TestGroupSimilarListsNoLookAlikeOfAListedFile(t *testing.T) {
+	t.Run("chains", noLookAlikeIsListed)
+	t.Run("long chains", func(t *testing.T) {
+		longChains(t)
+		noLookAlikeIsListed(t)
+	})
+}
+
+func noLookAlikeIsListed(t *testing.T) {
+	// Families of pictures strung out along a line, so that the ends of one
+	// are unlike each other.
+	const dim = 16
+	rng := rand.New(rand.NewSource(9))
+	var items []similarItem
+	for family := 0; family < 60; family++ {
+		v := make([]float32, dim)
+		for d := range v {
+			v[d] = float32(rng.NormFloat64())
+		}
+		v = unit(v)
+		for member := 0; member < 12; member++ {
+			next := make([]float32, dim)
+			for d := range next {
+				next[d] = v[d] + 0.06*float32(rng.NormFloat64())
+			}
+			v = unit(next)
+			items = append(items, similarItem{path: fmt.Sprintf("%02d-%02d.png", family, member), vec: v, rank: rng.Intn(1 << 20)})
+		}
+	}
+	const minScore = 0.98
+	sets, err := clusterSimilar(context.Background(), items, minScore, func(int, int) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := map[string]int{}
+	for i, it := range items {
+		at[it.path] = i
+	}
+	listed := make([]bool, len(items))
+	for i := range listed {
+		listed[i] = true
+	}
+	hidden := 0
+	grouped := map[string]bool{}
+	for _, set := range sets {
+		for _, p := range set {
+			if grouped[p] {
+				t.Fatalf("%s is in two groups", p)
+			}
+			grouped[p] = true
+		}
+		best := at[set[0]]
+		for _, p := range set[1:] {
+			if items[at[p]].rank < items[best].rank {
+				best = at[p]
+			}
+		}
+		for _, p := range set {
+			if at[p] != best {
+				listed[at[p]] = false
+				hidden++
+				if dotf(items[at[p]].vec, items[best].vec) < minScore {
+					t.Fatalf("%s is in the group of %s and unlike it", p, items[best].path)
+				}
+			}
+		}
+	}
+	if hidden < 100 {
+		t.Fatalf("only %d files are behind another: the families are too loose to say anything", hidden)
+	}
+	for i := range items {
+		for k := i + 1; k < len(items); k++ {
+			if listed[i] && listed[k] && dotf(items[i].vec, items[k].vec) >= minScore {
+				t.Fatalf("%s and %s are both listed and look alike", items[i].path, items[k].path)
+			}
+		}
+	}
+}
+
 // libraryLike makes n scans that have most of their direction in common, as a
 // real library's do, and twins more that are each `score` similar to one of
 // the first: a.png's twin is a.twin.png.
@@ -324,6 +470,19 @@ func TestGroupSimilarFindsPairsInALibraryWhoseScansAreMuchAlike(t *testing.T) {
 	// The job aims at 999 in 1000.
 	if together < twins-2 {
 		t.Errorf("%d of %d pairs that are 96.5%% alike were grouped", together, twins)
+	}
+	// Chains too long to compare every pair of give the same groups here: a
+	// pair is its whole chain, and it shares the bucket that linked it.
+	longChains(t)
+	long, err := clusterSimilar(context.Background(), items, duplicateThresholdScore(96), func(int, int) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range [][][]string{sets, long} {
+		sort.Slice(s, func(a, b int) bool { return s[a][0] < s[b][0] })
+	}
+	if !reflect.DeepEqual(long, sets) {
+		t.Errorf("%d groups by way of the buckets, %d by comparing every pair of a chain", len(long), len(sets))
 	}
 }
 
