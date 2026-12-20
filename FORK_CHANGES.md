@@ -28,7 +28,7 @@ The version in `package.json` is the same as upstream's (2.40.0), and the fork d
 | 18 | [Shorter job records](#18-shorter-job-records) | server | `301f4ff` (needs `90a2009` from 8) | small |
 | 19 | [Thumbnail cleanup with the viewer open](#19-thumbnail-cleanup-with-the-viewer-open) | server | `431bc58` | small |
 | 20 | [Hard links for identical files](#20-hard-links-for-identical-files) | server | `b40854a` `1c537e0` `39acbca` (the last needs `17b9e30` from 6) | medium |
-| 21 | [One content, many files](#21-one-content-many-files) | server, viewer | `2f354b2` `8a75c0c` `455c239` `0fd2195` `4da2dce` `aacd623` `d035654` (needs 5, 6, 7, 8, 10, 11, 13 to 17 and 20) | large |
+| 21 | [One content, many files](#21-one-content-many-files) | server, viewer | `2f354b2` `8a75c0c` `455c239` `0fd2195` `4da2dce` `aacd623` `d035654` `554bf23` (needs 5, 6, 7, 8, 10, 11, 13 to 17 and 20) | large |
 
 Each commit makes one change. The history is a straight line on top of upstream `master`:
 
@@ -118,6 +118,7 @@ gitGraph
   commit id: "cb48fa0 groups around the best file"
   commit id: "f6c2ffd one of two look-alikes in a search"
   commit id: "4293b75 the number is the side bar's"
+  commit id: "554bf23 links a file written again"
 ```
 
 ### Taking everything
@@ -125,7 +126,7 @@ gitGraph
 ```bash
 git remote add wulf https://github.com/vampiricwulf/loki.git
 git fetch wulf
-git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5 bccdf57 222b9af 2f354b2 8a75c0c 455c239 0fd2195 4da2dce aacd623 d035654 de1d35e cb48fa0 f6c2ffd 4293b75
+git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5 bccdf57 222b9af 2f354b2 8a75c0c 455c239 0fd2195 4da2dce aacd623 d035654 de1d35e cb48fa0 f6c2ffd 4293b75 554bf23
 ```
 
 The result is the same as this fork's `master`, apart from this guide and the README.
@@ -629,7 +630,7 @@ Feature 21 adds an option to Ingest and the Hash step that links a file as it co
 
 ## 21. One content, many files
 
-Commits `2f354b2` (content numbers), `8a75c0c` (one result per content), `455c239` (Ingest), `0fd2195` (linking), `4da2dce` (two checkboxes on Process), `aacd623` (the Library Refresh example) and `d035654` (copies in the viewer). They build on each other in that order, except that `4da2dce` applies to upstream `master` by itself; the jobs it queues are those of features 8 and 10. The others were checked on top of features 5, 6, 7, 8, 10, 11, 13 to 17 and 20.
+Commits `2f354b2` (content numbers), `8a75c0c` (one result per content), `455c239` (Ingest), `0fd2195` (linking), `4da2dce` (two checkboxes on Process), `aacd623` (the Library Refresh example), `d035654` (copies in the viewer) and `554bf23` (a linked file written again). They build on each other in that order, except that `4da2dce` applies to upstream `master` by itself; the jobs it queues are those of features 8 and 10. The others were checked on top of features 5, 6, 7, 8, 10, 11, 13 to 17 and 20.
 
 The library has an entry for each path, and everything known about a file hangs on that path. Two files with the same bytes were tagged, scanned for faces and embedded twice, and a file that was moved or renamed came back as a new entry without its tags. With this feature the library also records which contents each file holds, so the work is done once for each contents.
 
@@ -657,6 +658,15 @@ The library has an entry for each path, and everything known about a file hangs 
 **`0fd2195`: Link identical files**, an option on Ingest and on the Hash step. A file whose contents the library already has on the same drive becomes a hard link to that file, as the Hard Link Duplicates job of feature 20 would make it, without that job's pass over the whole library.
 - Both files must still be exactly as they were when read. A file over 3 MB is linked only when the whole file was compared.
 - The older of the two dates is kept, as in feature 20.
+
+**`554bf23`: a linked file that was written again is linked again.** A program that fetches a file anew at one name of a linked file leaves a copy of its own there. Ingest saw such a file as one that changed and still holds what it held, and left it, because **Link identical files** only looked at files that were new to the library. The copies stayed until the Hard Link Duplicates job of feature 20 ran over the whole library.
+- With the option ticked, Ingest now links a changed file that holds what it held to another file of the same contents, under the rules of `0fd2195`.
+- A file over 3 MB is first read to the end, and so is the very file it would become a name of. They are linked only when they are equal. The contents' number is not enough here: the names of a linked file get it without the file being read to the end, and a file written at one of them is taken for unchanged by its first 3 MB, so a file of the contents can end otherwise. Such a file is passed over and stays as it is.
+- A file that others become names of is read once in a run. Contents without a whole-file hash get theirs from the first pair that is equal.
+- A name the link job replaced is seen as changed too, since that job writes nothing to the library. It is a name of the other file already and is left alone.
+- The Hash step is unchanged. A file whose size and date are as the library recorded them is not looked at, whatever wrote it.
+- A program that fetches the file again because its date changed will do so after every link: linked names share the older date. Ingest links it again each time; it can't stop the fetching.
+- Server only, in `tasks/identify.go`. Checked with the Go tests: a small and a large file written again, one that ends otherwise, two files written again in one run whose contents also have a file that ends otherwise, a name replaced as the link job replaces it, and a run without the option. Not checked on a real library, and the option's new description not by eye.
 
 **`4da2dce`: Group similar files and Speed up searches on Process.** Ticked, Process queues the jobs of features 10 and 8 when its files are done, the second after the first. They are jobs of their own, with their own progress and log. One that is already waiting isn't queued twice, and nothing is queued when Process fails.
 

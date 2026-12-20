@@ -29,7 +29,7 @@ See **[FORK_CHANGES.md](FORK_CHANGES.md)** for the full guide: commit hashes, wh
 | Shorter job records | A finished job keeps the first and last 500 lines of its log instead of all of it |
 | Thumbnail cleanup with the viewer open | It no longer fails, and with it Library Refresh, because the viewer has a file of its browser engine locked |
 | Hard links for identical files | A **Hard Link Duplicates** job stores identical files once and keeps every file and library item |
-| One content, many files | The library knows which files hold the same bytes. Tags, faces and fingerprints are worked out once for each contents, a moved or renamed file keeps its entry, and Ingest can hard-link a new copy to the file the library already has. Library Refresh does all of it |
+| One content, many files | The library knows which files hold the same bytes. Tags, faces and fingerprints are worked out once for each contents, a moved or renamed file keeps its entry, and Ingest can hard-link a new copy, or a file that another program wrote again, to the file the library already has. Library Refresh does all of it |
 | Tests leave your own logs alone | Running the server's tests no longer adds entries to the developer's own query log and workflow runs |
 
 ![Run a Workflow panel on the Home page](docs/fork/home-run-workflow.png)
