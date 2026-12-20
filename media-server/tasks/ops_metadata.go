@@ -237,7 +237,7 @@ func prepareHashOp(run *ItemRun) (*ItemProcessor, error) {
 							copies = append(copies, f)
 						}
 						for _, c := range append(copies, ident.takeCopies()...) {
-							done, bytes, err := ident.linkToCopy(c)
+							done, bytes, err := ident.linkToCopy(ctx, c)
 							if done {
 								nowLinked.Add(1)
 								freed.Add(bytes)

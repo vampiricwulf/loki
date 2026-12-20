@@ -732,31 +732,24 @@ func (id *identifier) moveGoneEntry(ctx context.Context, f *seenFile) (bool, err
 // once. The file the library already knew is the one that stays. Nothing is
 // linked on trust:
 //   - both files must still be as they were when they were identified;
-//   - a large file only counts as the same when both were read to the end
-//     (the content then has its whole-file hash);
+//   - a large file is read through together with the very file it would
+//     become a name of, and the two must be equal;
 //   - a read-only file is left, as its other names would become read-only.
+//
+// The content number is not enough for a large file. A content can hold a
+// file that ends otherwise: one that was written again and taken for
+// unchanged by how it starts, while the content had no whole-file hash to
+// hold the rest against. The hash it has now says what f holds, and nothing
+// about the file f would be linked to.
 //
 // The file takes the older date of the two, as with the link job: a new
 // download of something old must not make the old one look new.
-func (id *identifier) linkToCopy(f *seenFile) (linked bool, freed int64, err error) {
-	return id.link(context.Background(), f, false)
-}
-
-// linkAgain is linkToCopy for an entry the library had already, whose file
-// Ingest found changed and holding what it held: another program wrote the
-// file again at one name of a linked file, which left a copy there.
 //
-// Such a file was taken for unchanged by how it starts, and so was any file
-// written at another name of it before: the names of a linked file get their
-// number without the file being read to the end, and while a content has no
-// whole-file hash there is nothing to hold the rest against. So a large file
-// is read through here together with the very file it would become a name
-// of, whatever the content says, and is linked only when the two are equal.
-func (id *identifier) linkAgain(ctx context.Context, f *seenFile) (linked bool, freed int64, err error) {
-	return id.link(ctx, f, true)
-}
-
-func (id *identifier) link(ctx context.Context, f *seenFile, readThrough bool) (linked bool, freed int64, err error) {
+// f is a copy Ingest or the Hash step has just found, or an entry the library
+// had already whose file Ingest found changed and holding what it held:
+// another program wrote the file again at one name of a linked file, which
+// left a copy there.
+func (id *identifier) linkToCopy(ctx context.Context, f *seenFile) (linked bool, freed int64, err error) {
 	if f.fileID == "" {
 		return false, 0, nil
 	}
@@ -766,9 +759,6 @@ func (id *identifier) link(ctx context.Context, f *seenFile, readThrough bool) (
 		return false, 0, err
 	}
 	large := f.size > media.ContentHeadBytes
-	if large && e.whole == "" && !readThrough {
-		return false, 0, nil
-	}
 	asSeen := func(path string, size, mtimeMs int64, fileID string) (fileid.Info, bool) {
 		st, err := os.Lstat(path)
 		if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0o200 == 0 || st.Size() != size || st.ModTime().UnixMilli() != mtimeMs {
@@ -813,7 +803,7 @@ func (id *identifier) link(ctx context.Context, f *seenFile, readThrough bool) (
 		if _, ok := asSeen(o.path, f.size, o.mtimeMs, o.fileID); !ok {
 			continue
 		}
-		if large && readThrough {
+		if large {
 			if same, err := id.sameToTheEnd(ctx, f, o.path, wholeKey(o.fileID, f.size, o.mtimeMs), e.content); err != nil || !same {
 				if err != nil {
 					return false, 0, err
@@ -984,7 +974,7 @@ func identifyIngested(ctx context.Context, db *sql.DB, id *identifier, added, ch
 				// A file that was written again at a name of a linked file
 				// holds what it held, and is a copy now.
 				if link && outcome == identUnchanged {
-					done, bytes, err := id.linkAgain(ctx, it.f)
+					done, bytes, err := id.linkToCopy(ctx, it.f)
 					if done {
 						nowLinked++
 						freed += bytes
@@ -1003,7 +993,7 @@ func identifyIngested(ctx context.Context, db *sql.DB, id *identifier, added, ch
 				return err
 			}
 			if link && outcome == identCopy {
-				done, bytes, err := id.linkToCopy(it.f)
+				done, bytes, err := id.linkToCopy(ctx, it.f)
 				if done {
 					nowLinked++
 					freed += bytes

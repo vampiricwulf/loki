@@ -333,3 +333,80 @@ func TestIngestLinksAFileWrittenAgainToTheFileItEquals(t *testing.T) {
 		}
 	}
 }
+
+// mixedContent is a content with its whole-file hash that holds two files with
+// those bytes, a.mp4 and b.mp4, and 0.mp4, which ends otherwise: what a build
+// that took a file written again for unchanged by how it starts could leave.
+// add puts the files into the library.
+func mixedContent(t *testing.T, db *sql.DB, dir string, data []byte, add func(paths ...string)) (a, odd string) {
+	t.Helper()
+	other := append([]byte(nil), data...)
+	other[len(other)-1]++
+	a = write(t, filepath.Join(dir, "a.mp4"), data)
+	b := write(t, filepath.Join(dir, "b.mp4"), data)
+	odd = write(t, filepath.Join(dir, "0.mp4"), other)
+	add(a, b, odd)
+	ea := entryOf(t, db, a)
+	if len(ea.whole) != 64 || entryOf(t, db, b).content != ea.content || entryOf(t, db, odd).content == ea.content {
+		t.Fatalf("a %+v, b %+v, 0 %+v", ea, entryOf(t, db, b), entryOf(t, db, odd))
+	}
+	if _, err := db.Exec(`UPDATE media SET content_id = ? WHERE path = ?`, ea.content, odd); err != nil {
+		t.Fatal(err)
+	}
+	return a, odd
+}
+
+// The content's whole-file hash says what a new copy holds, and not what
+// every file of the content holds: the copy is read through together with the
+// very file it becomes a name of.
+func TestANewLargeCopyIsLinkedToTheFileItEquals(t *testing.T) {
+	size := media.ContentHeadBytes + 4096
+	data := fileBytes(1, size)
+	check := func(t *testing.T, a, odd, n, log string, wholes int64) {
+		t.Helper()
+		if !sameFileOnDisk(t, a, n) || sameFileOnDisk(t, odd, n) {
+			t.Fatalf("a name of a %v, of 0 %v\n%s", sameFileOnDisk(t, a, n), sameFileOnDisk(t, odd, n), log)
+		}
+		if !strings.Contains(log, "Linked 1 file(s)") {
+			t.Errorf("the log doesn't say so:\n%s", log)
+		}
+		for path, last := range map[string]byte{a: data[size-1], n: data[size-1], odd: data[size-1] + 1} {
+			if got, err := os.ReadFile(path); err != nil || len(got) != size || got[size-1] != last {
+				t.Errorf("%s no longer holds its own bytes (%v)", filepath.Base(path), err)
+			}
+		}
+		// The copy, and each file it was compared with: 0 and a.
+		if wholes != 3 {
+			t.Errorf("%d whole reads, want 3", wholes)
+		}
+	}
+	t.Run("ingest", func(t *testing.T) {
+		dir := needLinks(t)
+		db := mediatest.NewLibrary(t, true)
+		a, odd := mixedContent(t, db, dir, data, func(...string) { ingest(t, db, dir) })
+		n := write(t, filepath.Join(dir, "n.mp4"), data)
+		_, wholes := countReads(t)
+		log, _ := ingest(t, db, dir, "--link")
+		check(t, a, odd, n, log, wholes.Load())
+	})
+	t.Run("hash step", func(t *testing.T) {
+		dir := needLinks(t)
+		db := mediatest.NewLibrary(t, true)
+		a, odd := mixedContent(t, db, dir, data, func(paths ...string) {
+			for _, p := range paths {
+				st, err := os.Stat(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Exec(`INSERT INTO media (path, size, mtime) VALUES (?, ?, ?)`, p, st.Size(), st.ModTime().UnixMilli()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			runOps(t, db, "hash", []string{"--workers=1"}, paths...)
+		})
+		n := libraryFile(t, db, filepath.Join(dir, "n.mp4"), data)
+		_, wholes := countReads(t)
+		log := runOps(t, db, "hash", []string{"--hash-link", "--workers=1"}, n)
+		check(t, a, odd, n, log, wholes.Load())
+	})
+}
