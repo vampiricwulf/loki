@@ -3,6 +3,7 @@ import React, { useEffect, useContext, useState, useRef } from 'react';
 import { useSelector } from '@xstate/react';
 import { useQuery } from '@tanstack/react-query';
 import { GlobalStateContext } from '../../state';
+import { useLoopSource } from '../../on-screen';
 import { ScaleModeOption, clampVolume } from 'settings';
 import Skeleton, { SkeletonTheme } from 'react-loading-skeleton';
 import type HlsType from 'hls.js';
@@ -199,6 +200,21 @@ export function Video({
       mediaRef.current.currentTime = timeStamp;
     }
   }, [timeStamp, eventId, settable]);
+
+  // Autoplay waits for this video's loops, unless it is long, and only while
+  // it can play: one shown as a picture instead never reports a loop. The
+  // length is read on every render because the element can mount after this
+  // component does, and a converted copy or a stream reports it later.
+  const [fileLength, setFileLength] = useState(0);
+  useEffect(() => {
+    const video = mediaRef?.current;
+    if (!video || !settable) return undefined;
+    const read = () => setFileLength(video.duration > 0 ? video.duration : 0);
+    read();
+    video.addEventListener('durationchange', read);
+    return () => video.removeEventListener('durationchange', read);
+  });
+  useLoopSource(settable && !error, fileLength);
 
   // if playing is true, play the video, if its false, pause the video
   useEffect(() => {

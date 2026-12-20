@@ -30,6 +30,7 @@ import { beginPaletteOpen } from '../../palette-trace';
 import { attachTouchGestures } from './touch-gestures';
 import { useTransientControls } from './use-transient-controls';
 import { samePath } from '../../media-changes';
+import { useFileOnScreen } from '../../on-screen';
 import FilePathInfo from '../metadata/file-path-info';
 import { setDetailPeek, useDetailPeek } from '../../detail-peek';
 
@@ -202,6 +203,11 @@ export function Detail({ offset = 0 }: { offset?: number }) {
     window.addEventListener('loki-media-updated', handler);
     return () => window.removeEventListener('loki-media-updated', handler);
   }, [item?.path]);
+
+  // Autoplay times the file, not the cursor's place in the list.
+  useFileOnScreen(
+    offset === 0 && item ? `${item.path}\n${item.timeStamp ?? ''}` : null
+  );
 
   if (settings.controlMode === 'touchpad') {
     events = {};

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useContext, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import Skeleton, { SkeletonTheme } from 'react-loading-skeleton';
 import { GlobalStateContext } from '../../state';
+import { gifLoopLength, useLoopSource } from '../../on-screen';
 
 import type { ScaleModeOption } from '../../../settings';
 import { mediaUrl, fetchMediaPreview as platformFetchMediaPreview, getGifMetadata as platformGetGifMetadata } from '../../platform';
@@ -52,7 +53,7 @@ function AnimatedGifComponent({
   );
 
   // Fetch GIF metadata (frame count and duration)
-  const { data: gifMetadata } = useQuery(
+  const { data: gifMetadata, isFetched: metadataRead } = useQuery(
     ['gif', 'metadata', path],
     fetchGifMetadata(path),
     {
@@ -66,6 +67,11 @@ function AnimatedGifComponent({
     setError(false);
     loopStartTimeRef.current = Date.now();
   }, [path]);
+
+  // Autoplay waits for this file's loops only while it can have any: a GIF of
+  // one frame, or one that failed to load, never reports one.
+  const loopLength = error ? null : gifLoopLength(gifMetadata, metadataRead);
+  useLoopSource(loopLength !== null, loopLength ?? 0);
 
   // Track GIF loops based on duration
   useEffect(() => {
