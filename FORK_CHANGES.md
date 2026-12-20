@@ -17,7 +17,7 @@ The version in `package.json` is the same as upstream's (2.40.0), and the fork d
 | 7 | [A typed search line](#7-a-typed-search-line) | viewer, server | `76c5648` `1865476` `471496a` `edd6ce5` `9b15f4a` `1199373` `342518c` `76384f6` `a7b951d` `2af43d5` `a9a3c4b` `023efde` `6cbdd43` (needs `4d27acc` and `2fa534b` from 5) | large |
 | 8 | [Faster library searches](#8-faster-library-searches) | server, viewer | `90a2009` `a428d52` (needs 7) | medium |
 | 9 | [Tests leave your own logs alone](#9-tests-leave-your-own-logs-alone) | server tests | `c7c5a61` | small |
-| 10 | [Similar images as one item](#10-similar-images-as-one-item) | server, viewer | `d730758` `17a5add` `f7bfbdf` `1e22568` `9f631d1` `225c8e1` `840f663` `222b9af` `de1d35e` `cb48fa0` `f6c2ffd` (needs 7, and 11 before `1e22568`) | large |
+| 10 | [Similar images as one item](#10-similar-images-as-one-item) | server, viewer | `d730758` `17a5add` `f7bfbdf` `1e22568` `9f631d1` `225c8e1` `840f663` `222b9af` `de1d35e` `cb48fa0` `f6c2ffd` `aa1ae4c` (needs 7, and 11 before `1e22568`) | large |
 | 11 | [Changeable keyboard shortcuts](#11-changeable-keyboard-shortcuts) | viewer | `b2e331b` (needs `17a5add` and `f7bfbdf` from 10) | medium |
 | 12 | [Videos the browser can't decode](#12-videos-the-browser-cant-decode) | viewer | `7a12c3b` `982daa3` | medium |
 | 13 | [Jobs keep their results when the database is busy](#13-jobs-keep-their-results-when-the-database-is-busy) | server, viewer | `6ebb2a5` `114e4f4` `4dde266` `89ab50a` `f0a0d61` `e12da72` (`114e4f4` needs `4d27acc` from 5) | medium |
@@ -117,6 +117,7 @@ gitGraph
   commit id: "de1d35e finds missed pairs"
   commit id: "cb48fa0 groups around the best file"
   commit id: "f6c2ffd one of two look-alikes in a search"
+  commit id: "aa1ae4c the number is the side bar's"
 ```
 
 ### Taking everything
@@ -124,7 +125,7 @@ gitGraph
 ```bash
 git remote add wulf https://github.com/vampiricwulf/loki.git
 git fetch wulf
-git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5 bccdf57 222b9af 2f354b2 8a75c0c 455c239 0fd2195 4da2dce aacd623 d035654 de1d35e cb48fa0 f6c2ffd
+git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5 bccdf57 222b9af 2f354b2 8a75c0c 455c239 0fd2195 4da2dce aacd623 d035654 de1d35e cb48fa0 f6c2ffd aa1ae4c
 ```
 
 The result is the same as this fork's `master`, apart from this guide and the README.
@@ -363,7 +364,7 @@ Commit `c7c5a61`. Running the Go tests added entries to the developer's real `qu
 
 ## 10. Similar images as one item
 
-Commits `d730758` (job and API), `17a5add` (helper), `f7bfbdf` (the library), `1e22568` (the side bar), `9f631d1` (the least censored file first), `840f663` (exact copies), `222b9af` (100% matches), `de1d35e` (pairs the job missed), `cb48fa0` (groups around the best file) and `f6c2ffd` (look-alikes in different groups). The side bar's keys are part of feature 11's list, so take `b2e331b` before it.
+Commits `d730758` (job and API), `17a5add` (helper), `f7bfbdf` (the library), `1e22568` (the side bar), `9f631d1` (the least censored file first), `840f663` (exact copies), `222b9af` (100% matches), `de1d35e` (pairs the job missed), `cb48fa0` (groups around the best file), `f6c2ffd` (look-alikes in different groups) and `aa1ae4c` (what the number counts). The side bar's keys are part of feature 11's list, so take `b2e331b` before it.
 
 A library with several sizes, crops or edits of the same picture lists it once, with a number for how many files there are. Opening it shows the others in a faded bar at the side.
 
@@ -378,7 +379,7 @@ A library with several sizes, crops or edits of the same picture lists it once, 
 **`17a5add`: one helper for the list on screen.** A dozen places each repeated the filter call to find the current item. They now ask `library-view.ts`. Nothing changes for the user.
 
 **`f7bfbdf`: the library lists one item per set.**
-- The item is the file with the most pixels among those the search found, and the number counts only those.
+- The item is the file with the most pixels among those the search found, and the number counts only those (`aa1ae4c` changes what it counts).
 - Actions on the whole list still reach every file, and show both numbers, such as "40 items (312 files)". Merge, and anything done to a selection, works only on files that are listed.
 - It doesn't group in battle mode, in similarity searches or in the duplicates view. **Group Similar Files** in the settings turns it off.
 
@@ -441,6 +442,14 @@ Within a step the order is as before: most pixels, then the bigger file. A file 
 - **Run Group Similar Files once** after taking it, with both the server and the viewer updated. Until then the list is what it was.
 - It needs `cb48fa0`. Taken without `d035654` from feature 21, the generated `docs/server/api.html` conflicts as it does for `cb48fa0`: take either side and run `npm run docs:api`. Nothing else conflicts. The server tests pass that way; the viewer's tests were run on the fork's `master` only.
 - Checked by the tests, which include a run of the list rule on random groups, pairs and searches against the rule as written above, by the race detector on the grouping tests, and by the runs described under "What is left", which read a library without writing to it. Nothing was looked at in the viewer, and no screenshot was taken.
+
+**`aa1ae4c`: the number on an item counts what its side bar holds.** The number used to count the files of the list that the item stands for. In a search that is fewer than the side bar shows, because the bar holds the picture's look-alikes from the whole library, found by the search or not. An item could say 4 beside a bar of 14.
+- The number is now the files the bar holds from what the job stored, the picture itself among them: its group and the look-alikes recorded outside it (`f6c2ffd`), without the copies and matches that are hidden. The bar and the number use one function for that (`storedSimilar` in `similar-bar-items.ts`).
+- It no longer depends on the search. A file that is the only one of its group a search found has a number too. In the whole library an item whose best file has look-alikes in other groups counts those as well, so its number can be larger than its group.
+- The list itself doesn't change, and "40 items (312 files)" still counts the files of the list.
+- **What it can't know:** files that only the bar's live lookup finds, and a bar set to a higher percentage than the job's, which shows fewer.
+- Viewer only (the web viewer is the same code). It needs `f6c2ffd`, and applies cleanly after it with or without feature 21.
+- Checked by the tests, and by running the function on what a library's server returns: for one picture it gave the same files as the live lookup at the job's percentage. Nothing was looked at in the viewer, and no screenshot was taken.
 
 | Moving with Up and Down | Settings |
 |---|---|
