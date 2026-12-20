@@ -32,6 +32,7 @@ See **[FORK_CHANGES.md](FORK_CHANGES.md)** for the full guide: commit hashes, wh
 | One content, many files | The library knows which files hold the same bytes. Tags, faces and fingerprints are worked out once for each contents, a moved or renamed file keeps its entry, and Ingest can hard-link a new copy, or a file that another program wrote again, to the file the library already has. Library Refresh does all of it |
 | Autoplay needs the loops and the time | With both a time and a number of loops set, a video or animated GIF plays its loops and stays at least the time, instead of leaving at whichever comes first. One at least ten times as long as the time goes by the time alone |
 | Loops of a short video are counted once | A video under two seconds no longer counts a loop on every time update |
+| GIF loops in the web viewer | The web viewer reads a GIF's duration from the server as seconds, so its loops are timed instead of one being reported on every check |
 | Tests leave your own logs alone | Running the server's tests no longer adds entries to the developer's own query log and workflow runs |
 
 ![Run a Workflow panel on the Home page](docs/fork/home-run-workflow.png)
