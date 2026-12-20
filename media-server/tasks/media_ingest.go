@@ -17,6 +17,10 @@ var ingestOptions = []TaskOption{
 	{Name: "description", Label: "Description", Type: "bool", Description: "Queue description metadata task for each file"},
 	{Name: "filemeta", Label: "File Metadata", Type: "bool", Description: "Queue file metadata (hash, dimensions) task for each file"},
 	{Name: "autotag", Label: "Auto Tag", Type: "bool", Description: "Queue ONNX autotag task for each file"},
+	{Name: "redo-changed", Label: "Redo results for files that changed", Type: "bool",
+		Description: "A file that was changed after it was processed has tags, faces and a fingerprint of its old bytes. " +
+			"Ticked, those are cleared and the file is handed to the next step to be worked out again. " +
+			"Otherwise such files are counted in the log and left as they are. Local folders only."},
 }
 
 // IngestOptions holds the optional follow-up task flags for ingestion
@@ -26,6 +30,7 @@ type IngestOptions struct {
 	Description bool      // Create description metadata task for each file
 	FileMeta    bool      // Create file metadata (hash, dimensions) task for each file
 	AutoTag     bool      // Create ONNX autotag task for each file
+	RedoChanged bool      // Clear the results of files whose bytes changed, and output them
 	Tags        []TagInfo // Tags to apply to each ingested file
 }
 
@@ -42,6 +47,7 @@ func parseIngestOptions(args []string) (IngestOptions, []string) {
 	opts.Description, _ = parsed["description"].(bool)
 	opts.FileMeta, _ = parsed["filemeta"].(bool)
 	opts.AutoTag, _ = parsed["autotag"].(bool)
+	opts.RedoChanged, _ = parsed["redo-changed"].(bool)
 
 	// Also support legacy short flags for recursive
 	for _, arg := range args {
@@ -58,6 +64,7 @@ func parseIngestOptions(args []string) (IngestOptions, []string) {
 		"--transcript": true, "--description": true,
 		"--filemeta": true, "--file-meta": true,
 		"--autotag": true, "--auto-tag": true,
+		"--redo-changed": true,
 	}
 	for _, arg := range args {
 		lower := strings.ToLower(arg)

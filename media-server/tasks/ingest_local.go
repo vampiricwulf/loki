@@ -91,7 +91,8 @@ func ingestLocalTaskWithOptions(j *jobqueue.Job, q *jobqueue.Queue, mu *sync.Mut
 
 	// One query up front so each discovered file can be classified (and
 	// inserted) the moment the walker finds it.
-	existingPaths, err := getExistingMediaPaths(q.Db, dirPath)
+	ident := newIdentifier(q.Db)
+	existingPaths, err := getExistingMediaPaths(q.Db, dirPath, ident != nil)
 	if err != nil {
 		q.PushJobStdout(j.ID, fmt.Sprintf("Error loading existing database entries: %v", err))
 		q.ErrorJob(j.ID)
@@ -119,6 +120,7 @@ func ingestLocalTaskWithOptions(j *jobqueue.Job, q *jobqueue.Queue, mu *sync.Mut
 	var (
 		allFiles       []string // every media file scanned (for tag application)
 		insertedFiles  []string
+		changedFiles   []string // in the library, with another size or date than was last seen
 		existingCount  int
 		flushedInserts int
 	)
@@ -182,8 +184,11 @@ scanLoop:
 				break scanLoop
 			}
 			allFiles = append(allFiles, f.path)
-			if _, exists := existingPaths[f.path]; exists {
+			if seen, exists := existingPaths[f.path]; exists {
 				existingCount++
+				if seen.known && f.mtimeMs != 0 && (seen.size != f.size || seen.mtimeMs != f.mtimeMs) {
+					changedFiles = append(changedFiles, f.path)
+				}
 				continue
 			}
 			batch.Add(f.path, f.size, f.mtimeMs)
@@ -223,15 +228,36 @@ scanLoop:
 		q.CompleteJob(j.ID)
 		return nil
 	}
-	if len(insertedFiles) == 0 && len(opts.Tags) == 0 {
+	// Which content each new file holds (media/content.go): a copy takes what
+	// its content already has, a moved file keeps its entry, and a file that
+	// was changed is noticed.
+	outputs := insertedFiles
+	if ident != nil && len(insertedFiles)+len(changedFiles) > 0 {
+		say := func(format string, a ...any) { q.PushJobStdout(j.ID, fmt.Sprintf(format, a...)) }
+		redone, err := identifyIngested(ctx, q.Db, ident, insertedFiles, changedFiles, opts.RedoChanged, say)
+		outputs = append(append([]string{}, insertedFiles...), redone...)
+		if ctx.Err() != nil {
+			_ = q.RegisterOutputFiles(j.ID, outputs)
+			q.PushJobStdout(j.ID, "Task was canceled")
+			_ = q.CancelJob(j.ID)
+			return ctx.Err()
+		}
+		if err != nil {
+			_ = q.RegisterOutputFiles(j.ID, outputs)
+			q.PushJobStdout(j.ID, fmt.Sprintf("Error identifying files: %v", err))
+			q.ErrorJob(j.ID)
+			return err
+		}
+	}
+	if len(outputs) == 0 && len(opts.Tags) == 0 {
 		q.PushJobStdout(j.ID, "All files already exist in database")
 		q.CompleteJob(j.ID)
 		return nil
 	}
 
 	q.PushJobStdout(j.ID, fmt.Sprintf("Ingestion completed: %d files added to database", len(insertedFiles)))
-	if len(insertedFiles) > 0 {
-		_ = q.RegisterOutputFiles(j.ID, insertedFiles)
+	if len(outputs) > 0 {
+		_ = q.RegisterOutputFiles(j.ID, outputs)
 	}
 
 	// Apply tags to ALL scanned media files (both new and existing)
@@ -325,9 +351,20 @@ func streamMediaFiles(ctx context.Context, dir string, recursive bool, out chan<
 	})
 }
 
-// getExistingMediaPaths loads existing media paths from the database
-func getExistingMediaPaths(db *sql.DB, dirPath string) (map[string]struct{}, error) {
-	query := `SELECT path FROM media`
+// lastSeen is how an entry's file looked when it was identified; known is
+// false for an entry that never was.
+type lastSeen struct {
+	known         bool
+	size, mtimeMs int64
+}
+
+// getExistingMediaPaths loads existing media paths from the database, with
+// how each file looked when it was last identified if the library records it.
+func getExistingMediaPaths(db *sql.DB, dirPath string, stamps bool) (map[string]lastSeen, error) {
+	query := `SELECT path, NULL, NULL FROM media`
+	if stamps {
+		query = `SELECT path, seen_size, seen_mtime FROM media`
+	}
 	var args []interface{}
 	if dirPath != "" && dirPath != "." {
 		if absDir, err := filepath.Abs(dirPath); err == nil {
@@ -341,15 +378,16 @@ func getExistingMediaPaths(db *sql.DB, dirPath string) (map[string]struct{}, err
 		return nil, err
 	}
 	defer rows.Close()
-	result := make(map[string]struct{})
+	result := make(map[string]lastSeen)
 	for rows.Next() {
 		var path string
-		if err := rows.Scan(&path); err != nil {
+		var size, mtime sql.NullInt64
+		if err := rows.Scan(&path, &size, &mtime); err != nil {
 			return nil, err
 		}
-		result[path] = struct{}{}
+		result[path] = lastSeen{known: size.Valid && mtime.Valid, size: size.Int64, mtimeMs: mtime.Int64}
 	}
-	return result, nil
+	return result, rows.Err()
 }
 
 // MediaUpsertSQL is the shared upsert for media rows; parameters are path,

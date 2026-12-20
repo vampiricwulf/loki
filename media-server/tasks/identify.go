@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/stevecastle/shrike/fileid"
 	"github.com/stevecastle/shrike/media"
@@ -225,8 +226,10 @@ func (id *identifier) prepare(ctx context.Context, f *seenFile, force bool) erro
 		if e.asSeen(f) {
 			return nil
 		}
-		if _, found, err := id.sameFile(f); err != nil || found {
-			return err
+		if e.content == 0 {
+			if _, found, err := id.sameFile(f); err != nil || found {
+				return err
+			}
 		}
 	}
 	head, err := readHead(f.path)
@@ -624,6 +627,202 @@ func (id *identifier) goneWithDate(content int64, f *seenFile) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// moveGoneEntry is for a file Ingest has just added and identified. If
+// another entry holds the same content and its file is gone, the file was
+// moved or renamed: that entry takes the new path, with everything on it, and
+// the row Ingest made is dropped. A row that already holds something of its
+// own is never dropped.
+func (id *identifier) moveGoneEntry(ctx context.Context, f *seenFile) (bool, error) {
+	e, err := id.entry(f.path)
+	if err != nil || e.content == 0 {
+		return false, err
+	}
+	rows, err := id.db.Query(`SELECT path, COALESCE(seen_mtime, -1), COALESCE(seen_file, '') FROM media
+		WHERE content_id = ? AND content_id IS NOT NULL AND path <> ? ORDER BY path`, e.content, f.path)
+	if err != nil {
+		return false, err
+	}
+	type other struct {
+		path   string
+		mtime  int64
+		fileID string
+	}
+	var others []other
+	for rows.Next() {
+		var o other
+		if err := rows.Scan(&o.path, &o.mtime, &o.fileID); err != nil {
+			rows.Close()
+			return false, err
+		}
+		others = append(others, o)
+	}
+	if err := rows.Close(); err != nil {
+		return false, err
+	}
+	// Of several missing ones, the one the drive says is this file, then one
+	// with its date.
+	from, best := "", -1
+	for _, o := range others {
+		rank := 0
+		switch {
+		case f.fileID != "" && o.fileID == f.fileID:
+			rank = 2
+		case o.mtime == f.mtimeMs:
+			rank = 1
+		}
+		if rank > best && media.PathGone(o.path) {
+			from, best = o.path, rank
+		}
+	}
+	if from == "" {
+		return false, nil
+	}
+	if bare, err := media.IsBareEntry(id.db, f.path); err != nil || !bare {
+		return false, err
+	}
+	// MovePath refuses a path that is taken.
+	if _, err := id.db.Exec(`DELETE FROM media WHERE path = ?`, f.path); err != nil {
+		return false, err
+	}
+	res, err := media.MovePath(ctx, id.db, from, f.path, media.MoveOptions{})
+	if err != nil || res.Items == 0 {
+		if _, perr := id.db.Exec(MediaUpsertSQL, f.path, f.size, f.mtimeMs); perr != nil {
+			return false, errors.Join(err, perr)
+		}
+		f.head = e.head
+		return false, errors.Join(err, id.record(f, e.content, entryRow{hash: e.head, size: f.size}))
+	}
+	IndexRenamePath(id.db, from, f.path)
+	FaceIndexRenamePath(from, f.path)
+	var fileID any
+	if f.fileID != "" {
+		fileID = f.fileID
+	}
+	_, err = id.db.Exec(`UPDATE media SET seen_size = ?, seen_mtime = ?, seen_file = ? WHERE path = ?`, f.size, f.mtimeMs, fileID, f.path)
+	return true, err
+}
+
+// identifyIngested gives the files Ingest added their content numbers, and
+// looks again at the ones whose size or date is not what was last seen. It
+// returns the entries whose results were cleared, for the next step to work
+// out again.
+func identifyIngested(ctx context.Context, db *sql.DB, id *identifier, added, changed []string, redo bool, say func(format string, a ...any)) (redone []string, err error) {
+	type item struct {
+		path  string
+		added bool
+		f     *seenFile
+		err   error
+	}
+	total := len(added) + len(changed)
+	work := make(chan item)
+	seen := make(chan item, 16)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		defer close(work)
+		for i, p := range append(append(make([]string, 0, total), added...), changed...) {
+			select {
+			case work <- item{path: p, added: i < len(added)}:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	var readers sync.WaitGroup
+	for range min(4, total) {
+		readers.Go(func() {
+			for it := range work {
+				if it.f, it.err = seeFile(it.path); it.err == nil {
+					it.err = id.prepare(ctx, it.f, false)
+				}
+				seen <- it
+			}
+		})
+	}
+	go func() { readers.Wait(); close(seen) }()
+
+	kinds := allSharedResults(ActiveEmbedModel().ID)
+	var fresh, copies, linked, moved, cleared, left, unread, done int
+	next := time.Now().Add(scanHeartbeatInterval)
+	for it := range seen {
+		if err != nil {
+			continue // drain
+		}
+		if done++; time.Now().After(next) {
+			next = time.Now().Add(scanHeartbeatInterval)
+			say("Identifying: %d of %d", done, total)
+		}
+		if it.err != nil {
+			if ctx.Err() != nil {
+				err = ctx.Err()
+				cancel()
+				continue
+			}
+			if unread++; unread <= maxWalkWarnings {
+				say("Warning: %s was not identified: %v", it.path, it.err)
+			}
+			continue
+		}
+		// What happened is counted once the write went through: it is run
+		// again from the start if the database was locked.
+		var outcome identifyOutcome
+		var wasMoved bool
+		err = retryLocked(ctx, func() error {
+			var err error
+			if outcome, err = id.settle(ctx, it.f, false, stalePolicy{redo: redo && !it.added}); err != nil {
+				return err
+			}
+			if !it.added || (outcome != identCopy && outcome != identLinked) {
+				return nil
+			}
+			if wasMoved, err = id.moveGoneEntry(ctx, it.f); err != nil || wasMoved {
+				return err
+			}
+			return attachResults(db, it.path, kinds)
+		})
+		switch {
+		case err != nil:
+		case wasMoved:
+			moved++
+		case outcome == identFresh:
+			fresh++
+		case outcome == identCopy && it.added:
+			copies++
+		case outcome == identLinked && it.added:
+			linked++
+		case outcome == identChanged:
+			cleared++
+			redone = append(redone, it.path)
+		case outcome == identStale:
+			left++
+		}
+		if err != nil {
+			cancel()
+		}
+	}
+	if err != nil {
+		return redone, err
+	}
+	if unread > maxWalkWarnings {
+		say("...and %d more that were not identified", unread-maxWalkWarnings)
+	}
+	say("Contents: %d new, %d a copy of another entry, %d another name of a linked file, %d moved from a path that is gone", fresh, copies, linked, moved)
+	if n := id.olderGiven(identFresh) + id.olderGiven(identCopy) + id.olderGiven(identLinked); n > 0 {
+		say("%d entries from before content numbers got theirs too, because a file here has the same hash and size", n)
+	}
+	if cleared > 0 {
+		say("%d changed since they were processed: their tags, faces and fingerprint were cleared for the next step to work out again", cleared)
+	}
+	if left > 0 {
+		say("%d have other bytes than the ones their tags, faces and fingerprint were made from. They were left as they are. "+
+			"To work them out again, run Ingest with \"Redo results for files that changed\" ticked and Process after it.", left)
+	}
+	if swept, serr := media.SweepContent(db); serr == nil && swept > 0 {
+		say("Removed %d content number(s) no entry has any more", swept)
+	}
+	return redone, nil
 }
 
 // clearDerived removes what was worked out from a file's bytes: Suggested
