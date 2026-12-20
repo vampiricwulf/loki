@@ -71,9 +71,17 @@ type identifier struct {
 	// copies, for a caller that links copies (takeCopies).
 	keepCopies bool
 	copies     []*seenFile
-	// compared has the whole-file hashes of the files others were compared
-	// with before they became names of them, by wholeKey.
-	compared map[string]string
+	// compared has the whole-file hashes of the files others were held
+	// against, by wholeKey: each is read once in a run.
+	compared map[string]*comparedRead
+}
+
+// comparedRead is the whole-file hash of a file others are held against. ok
+// is false when it could not be read.
+type comparedRead struct {
+	once  sync.Once
+	whole string
+	ok    bool
 }
 
 // wholeRead is a whole-file hash and the file it was read from.
@@ -101,7 +109,7 @@ func newIdentifier(db *sql.DB) *identifier {
 	if !media.HasContentColumns(db) {
 		return nil
 	}
-	return &identifier{db: db, wholes: map[int64]wholeRead{}, compared: map[string]string{}, older: map[identifyOutcome]int64{}}
+	return &identifier{db: db, wholes: map[int64]wholeRead{}, compared: map[string]*comparedRead{}, older: map[identifyOutcome]int64{}}
 }
 
 // identifiable tells whether a path is a file this can look at.
@@ -238,11 +246,11 @@ func (id *identifier) sameFile(f *seenFile) (content int64, found bool, err erro
 // prepare reads what settle will need. With force every file is read, which
 // finds the one that was changed and given its old date back.
 func (id *identifier) prepare(ctx context.Context, f *seenFile, force bool) error {
+	e, err := id.entry(f.path)
+	if err != nil {
+		return err
+	}
 	if !force {
-		e, err := id.entry(f.path)
-		if err != nil {
-			return err
-		}
 		if e.asSeen(f) {
 			return nil
 		}
@@ -263,6 +271,12 @@ func (id *identifier) prepare(ctx context.Context, f *seenFile, force bool) erro
 	// A large file is read through only when another starts the same way.
 	others, err := id.contents(f.size, f.head)
 	if err != nil || len(others) == 0 {
+		return err
+	}
+	if len(others) == 1 && others[0].id == e.content && others[0].whole == "" {
+		// Only its own content starts so, and that was never read to the
+		// end: settle holds the file against the content's other files.
+		_, _, err := id.heldAgainstOthers(ctx, f, e.content)
 		return err
 	}
 	if f.whole, err = readWhole(ctx, f.path); err != nil {
@@ -400,15 +414,33 @@ func (id *identifier) settleOne(ctx context.Context, f *seenFile, force bool, po
 	switch {
 	case e.content != 0 && e.contentLen == f.size && e.head == f.head:
 		// Its own content, as far as that was ever read.
-		same := true
-		if e.whole != "" && f.size > media.ContentHeadBytes {
+		same, content := true, e.content
+		switch {
+		case f.size <= media.ContentHeadBytes:
+		case e.whole != "":
 			if err := id.readWholeOf(ctx, f); err != nil {
 				return 0, err
 			}
 			same = f.whole == e.whole
+		default:
+			// The content was never read to the end: its other files are
+			// all there is of how it ends.
+			var compared bool
+			if same, compared, err = id.heldAgainstOthers(ctx, f, e.content); err != nil {
+				return 0, err
+			}
+			if same && compared {
+				if err := id.setWhole(e.content, f.size, e.head, f.whole); err != nil {
+					return 0, err
+				}
+				// Another content may have had that hash: the two are one now.
+				if err := id.db.QueryRow(`SELECT content_id FROM media WHERE path = ?`, f.path).Scan(&content); err != nil {
+					return 0, err
+				}
+			}
 		}
 		if same {
-			return identUnchanged, id.record(f, e.content, e)
+			return identUnchanged, id.record(f, content, e)
 		}
 		fallthrough
 	case e.content != 0, e.hash != "" && (e.hash != f.head || (e.size > 0 && e.size != f.size)):
@@ -727,6 +759,120 @@ func (id *identifier) moveGoneEntry(ctx context.Context, f *seenFile) (bool, err
 	return true, err
 }
 
+// otherFile is a file of a content that others are held against.
+type otherFile struct{ path, key string }
+
+// otherFiles lists the files of a content other than the file of f that are
+// still as their entries saw them, by path. A file with several names is
+// there once for each, under one key. isName is whether one of those entries
+// names the very file of f: the file is the content's then, as far as that
+// entry knows.
+func (id *identifier) otherFiles(f *seenFile, content int64) (files []otherFile, isName bool, err error) {
+	rows, err := id.db.Query(`SELECT path, seen_mtime, COALESCE(seen_file, '') FROM media
+		WHERE content_id = ? AND content_id IS NOT NULL AND path <> ? AND seen_size = ? AND seen_mtime IS NOT NULL ORDER BY path`,
+		content, f.path, f.size)
+	if err != nil {
+		return nil, false, err
+	}
+	type entry struct {
+		path, fileID string
+		mtimeMs      int64
+	}
+	var entries []entry
+	for rows.Next() {
+		var e entry
+		if err := rows.Scan(&e.path, &e.mtimeMs, &e.fileID); err != nil {
+			rows.Close()
+			return nil, false, err
+		}
+		entries = append(entries, e)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, false, err
+	}
+	for _, e := range entries {
+		st, err := os.Stat(e.path)
+		if err != nil || !st.Mode().IsRegular() || st.Size() != f.size || st.ModTime().UnixMilli() != e.mtimeMs {
+			continue
+		}
+		key := "path " + e.path
+		if e.fileID != "" {
+			// The id is the file's while the path still holds that file.
+			if info, err := fileid.Of(e.path); err != nil || fileIDString(info.ID) != e.fileID {
+				continue
+			}
+			if e.fileID == f.fileID {
+				isName = true
+				continue
+			}
+			key = wholeKey(e.fileID, f.size, e.mtimeMs)
+		}
+		files = append(files, otherFile{e.path, key})
+	}
+	return files, isName, nil
+}
+
+// heldAgainstOthers tells whether a large file that starts as its content
+// does also ends as it does, for a content that has no whole-file hash to
+// hold it against. Such a content is one file, whatever number of names it
+// has, unless a file written again was taken for one of it by how it starts.
+// So f is read through together with the content's other files:
+//   - it is the content's when it equals one of them. A content can hold a
+//     file that ends otherwise, so differing from one of them says nothing;
+//   - it is not when they could be read and it equals none;
+//   - where there is no other file, or one of the entries names this very
+//     file, nothing is read and it stays the content's: the library has
+//     nothing that says how the file ended.
+//
+// compared is whether it was found equal to another file by reading both.
+func (id *identifier) heldAgainstOthers(ctx context.Context, f *seenFile, content int64) (same, compared bool, err error) {
+	files, isName, err := id.otherFiles(f, content)
+	if err != nil || isName || len(files) == 0 {
+		return true, false, err
+	}
+	if err := id.readWholeOf(ctx, f); err != nil {
+		return false, false, err
+	}
+	read := 0
+	for _, o := range files {
+		whole, ok := id.wholeAt(ctx, o.path, o.key, content)
+		if err := ctx.Err(); err != nil {
+			return false, false, err
+		}
+		if !ok {
+			continue
+		}
+		if read++; whole == f.whole {
+			return true, true, nil
+		}
+	}
+	return read == 0, false, nil
+}
+
+// wholeAt is the whole-file hash of a file of a content that others are held
+// against. It is read once in a run, also when two workers ask at once; key
+// is its wholeKey. ok is false for a file that can't be read.
+func (id *identifier) wholeAt(ctx context.Context, path, key string, content int64) (whole string, ok bool) {
+	id.mu.Lock()
+	r := id.compared[key]
+	if r == nil {
+		r = &comparedRead{}
+		id.compared[key] = r
+	}
+	// prepare may have read it, for a content without a whole-file hash.
+	read, found := id.wholes[content]
+	id.mu.Unlock()
+	r.once.Do(func() {
+		if found && read.path == path {
+			r.whole, r.ok = read.whole, true
+			return
+		}
+		whole, err := readWhole(ctx, path)
+		r.whole, r.ok = whole, err == nil
+	})
+	return r.whole, r.ok
+}
+
 // linkToCopy makes the file of f, which was just identified, another name
 // of a file on its drive that holds the same content, so the bytes are stored
 // once. The file the library already knew is the one that stays. Nothing is
@@ -738,9 +884,10 @@ func (id *identifier) moveGoneEntry(ctx context.Context, f *seenFile) (bool, err
 //
 // The content number is not enough for a large file. A content can hold a
 // file that ends otherwise: one that was written again and taken for
-// unchanged by how it starts, while the content had no whole-file hash to
-// hold the rest against. The hash it has now says what f holds, and nothing
-// about the file f would be linked to.
+// unchanged by how it starts, by a build that held it against nothing or
+// while the content's other files could not be read (heldAgainstOthers). The
+// whole-file hash of the content says what f holds, and nothing about the
+// file f would be linked to.
 //
 // The file takes the older date of the two, as with the link job: a new
 // download of something old must not make the old one look new.
@@ -817,18 +964,6 @@ func (id *identifier) linkToCopy(ctx context.Context, f *seenFile) (linked bool,
 			if _, ok := asSeen(o.path, f.size, o.mtimeMs, o.fileID); !ok {
 				continue
 			}
-			switch {
-			case e.whole == "":
-				if err := id.setWhole(e.content, f.size, e.head, f.whole); err != nil {
-					return false, 0, err
-				}
-				// Another content may have had that hash: the two are one now.
-				if e, err = id.entry(f.path); err != nil {
-					return false, 0, err
-				}
-			case e.whole != f.whole:
-				return false, 0, nil
-			}
 		}
 		if err := linkOver(o.path, f.path); err != nil {
 			if fileid.IsTooMany(err) {
@@ -870,32 +1005,14 @@ func wholeKey(fileID string, size, mtimeMs int64) string {
 
 // sameToTheEnd reads f and the file at other, of the same content, through,
 // and tells whether they hold the same bytes. The file is the very one f
-// would be linked to: another file of the content says nothing about it. It
-// is read once however many become names of it; key is its wholeKey. A file
-// that can't be read is not the same.
+// would be linked to: another file of the content says nothing about it. key
+// is its wholeKey. A file that can't be read is not the same.
 func (id *identifier) sameToTheEnd(ctx context.Context, f *seenFile, other, key string, content int64) (bool, error) {
 	if err := id.readWholeOf(ctx, f); err != nil {
 		return false, ctx.Err()
 	}
-	id.mu.Lock()
-	whole, ok := id.compared[key]
-	if !ok {
-		// prepare may have read it, for a content without a whole-file hash.
-		if read, found := id.wholes[content]; found && read.path == other {
-			whole, ok = read.whole, true
-		}
-	}
-	id.mu.Unlock()
-	if !ok {
-		var err error
-		if whole, err = readWhole(ctx, other); err != nil {
-			return false, ctx.Err()
-		}
-	}
-	id.mu.Lock()
-	id.compared[key] = whole
-	id.mu.Unlock()
-	return whole == f.whole, nil
+	whole, ok := id.wholeAt(ctx, other, key, content)
+	return ok && whole == f.whole, ctx.Err()
 }
 
 // identifyIngested gives the files Ingest added their content numbers, and

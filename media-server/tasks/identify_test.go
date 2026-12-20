@@ -468,3 +468,54 @@ func TestIdentifyALargeFileWhoseOnlyCopyIsGone(t *testing.T) {
 		}
 	})
 }
+
+// A file is held against the files of its content that are still what the
+// library saw. One that was changed itself, and not looked at since, says
+// nothing: the first of the two to be looked at stays the content's.
+func TestIdentifyHoldsALargeFileOnlyAgainstFilesThatAreAsSeen(t *testing.T) {
+	db := mediatest.NewLibrary(t, true)
+	dir := t.TempDir()
+	size := media.ContentHeadBytes + 4096
+	data := fileBytes(1, size)
+	other := fileBytes(1, size)
+	other[size-1]++
+	a := libraryFile(t, db, filepath.Join(dir, "a.mp4"), data)
+	if !fileid.CanLink(a) {
+		t.Skip("no hard links here")
+	}
+	b := filepath.Join(dir, "b.mp4")
+	if err := os.Link(a, b); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO media (path) VALUES (?)`, b); err != nil {
+		t.Fatal(err)
+	}
+	id := newIdentifier(db)
+	identifyFile(t, id, a, false, stalePolicy{})
+	identifyFile(t, id, b, false, stalePolicy{})
+	for path, bytes := range map[string][]byte{a: other, b: data} {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		libraryBytes(t, path, bytes, time.Now().Add(-time.Hour).Truncate(time.Second))
+	}
+
+	_, wholes := countReads(t)
+	if got := identifyFile(t, id, b, false, stalePolicy{}); got != identUnchanged || wholes.Load() != 0 {
+		t.Errorf("b: outcome %v after %d whole read(s)", got, wholes.Load())
+	}
+	// a is held against b now, which is as it was seen.
+	if got := identifyFile(t, id, a, false, stalePolicy{}); got != identStale {
+		t.Errorf("a: outcome %v", got)
+	}
+}
+
+func libraryBytes(t *testing.T, path string, data []byte, date time.Time) {
+	t.Helper()
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, date, date); err != nil {
+		t.Fatal(err)
+	}
+}
