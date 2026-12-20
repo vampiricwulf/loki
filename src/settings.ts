@@ -59,6 +59,7 @@ export type SettingKey =
   | 'autoPlay'
   | 'autoPlayTime'
   | 'autoPlayVideoLoops'
+  | 'autoPlaySkipCensored'
   | 'alwaysOnTop'
   | 'layoutMode'
   | 'useHLS'
@@ -104,6 +105,7 @@ export type Settings = {
   autoPlay: boolean;
   autoPlayTime: number | false;
   autoPlayVideoLoops: number | false;
+  autoPlaySkipCensored: boolean;
   alwaysOnTop: boolean;
   layoutMode: LayoutModeOption;
   useHLS: boolean;
@@ -521,6 +523,24 @@ export const AUTO_PLAY_VIDEO_LOOPS = {
   },
 };
 
+// Autoplay shows the look-alikes behind a picture in its place. A set's
+// least censored file stands for it, so the others can be censored versions.
+export const AUTO_PLAY_SKIP_CENSORED = {
+  title: 'Skip Censored Versions',
+  reload: false,
+  display: 'autoplay',
+  options: {
+    yes: {
+      label: 'Yes',
+      value: true,
+    },
+    no: {
+      label: 'No',
+      value: false,
+    },
+  },
+};
+
 export const LIBRARY_LAYOUT = {
   title: 'Library Position',
   reload: false,
@@ -872,6 +892,7 @@ export const SETTINGS: SettingsObject = {
   autoPlay: AUTO_PLAY,
   autoPlayTime: AUTO_PLAY_TIME,
   autoPlayVideoLoops: AUTO_PLAY_VIDEO_LOOPS,
+  autoPlaySkipCensored: AUTO_PLAY_SKIP_CENSORED,
   alwaysOnTop: ALWAYS_ON_TOP,
   layoutMode: LAYOUT_MODE,
   useHLS: USE_HLS,

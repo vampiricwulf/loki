@@ -69,3 +69,82 @@ describe('the group autoplay plays', () => {
     expect(autoPlayGroup(context({ settings: compared }))).toBeNull();
   });
 });
+
+// Sets are ordered least censored first, so an item that is not censored can
+// have censored versions of itself behind it. Those are not played.
+describe('the censored files of a picture that is not', () => {
+  const told = (censored: number[], more: Record<string, unknown> = {}) =>
+    context({
+      similarSets: indexSimilarSets({
+        runAt: 1,
+        threshold: 98,
+        sets: [['a.png', 'b.png']],
+        censored: [censored],
+      }),
+      ...more,
+    });
+
+  it('are left out, and a file nothing is known of stays', () => {
+    expect(autoPlayGroup(told([0, 2]))).toEqual({
+      paths: ['a.png', 'x.png'],
+      at: 0,
+    });
+    expect(autoPlayGroup(told([0, 1]))?.paths).toEqual(['a.png', 'x.png']);
+  });
+
+  it('go by what the live lookup said before the stored sets', () => {
+    const looked = told([0, 2]);
+    looked.similarView.censored = { 'b.png': 0, 'x.png': 1 };
+    expect(autoPlayGroup(looked)?.paths).toEqual(['a.png', 'b.png']);
+  });
+
+  it('are played like the others when the picture is censored itself', () => {
+    expect(autoPlayGroup(told([1, 2]))?.paths).toEqual([
+      'a.png',
+      'b.png',
+      'x.png',
+    ]);
+    const looked = told([0, 2]);
+    looked.similarView.censored = { 'a.png': 2 };
+    expect(autoPlayGroup(looked)?.paths).toHaveLength(3);
+  });
+
+  it('are played when nothing is known of the picture', () => {
+    const looked = context();
+    looked.similarView.censored = { 'b.png': 2 };
+    expect(autoPlayGroup(looked)?.paths).toHaveLength(3);
+  });
+
+  it('leave nothing to play when they are all it has', () => {
+    const only = told([0, 2]);
+    only.similarView.paths = ['a.png', 'b.png'];
+    expect(autoPlayGroup(only)).toBeNull();
+  });
+
+  it('are passed by from one the user moved to', () => {
+    const on = (path: string) => {
+      const moved = told([0, 2]);
+      moved.similarView.paths = ['a.png', 'x.png', 'b.png', 'y.png'];
+      moved.similarView.shown = { path, mtimeMs: 0 };
+      return autoPlayGroup(moved);
+    };
+    // b.png is on screen and is none of them: y.png comes next, after x.png.
+    expect(on('b.png')).toEqual({ paths: ['a.png', 'x.png', 'y.png'], at: 1 });
+    expect(on('x.png')?.at).toBe(1);
+    expect(on('y.png')?.at).toBe(2);
+  });
+
+  it('are played after all when the setting says not to skip them', () => {
+    const settings = {
+      filters: 'static',
+      sortBy: 'name',
+      groupSimilar: true,
+      autoPlaySkipCensored: false,
+    };
+    expect(autoPlayGroup(told([0, 2], { settings }))?.paths).toEqual([
+      'a.png',
+      'b.png',
+      'x.png',
+    ]);
+  });
+});
