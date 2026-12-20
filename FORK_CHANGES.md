@@ -12,12 +12,12 @@ The version in `package.json` is the same as upstream's (2.40.0), and the fork d
 | 2 | [Auto Tag skips non-media files](#2-auto-tag-skips-non-media-files) | server | `43b6195` | 3 lines |
 | 3 | [Frames for every video type and AVIF](#3-frames-for-every-video-type-and-avif) | server | `bfe67bc` | small |
 | 4 | [Corrupt files are skipped, not retried forever](#4-corrupt-files-are-skipped-not-retried-forever) | tagger, embed, faces workers | `162fab9` (needs 3) | medium |
-| 5 | [Date sort uses the file's real modified time](#5-date-sort-uses-the-files-real-modified-time) | server, viewer, web UI | `4d27acc` `2fa534b` `18b584e` `caa36a8` `8dca9af` `71a00d5` | large |
+| 5 | [Date sort uses the file's real modified time](#5-date-sort-uses-the-files-real-modified-time) | server, viewer, web UI | `4d27acc` `2fa534b` `18b584e` `caa36a8` `8dca9af` `71a00d5` `bccdf57` (the last needs `b40854a` from 20) | large |
 | 6 | [Workflow ordering, examples, and running from Home](#6-workflow-ordering-examples-and-running-from-home) | workflow editor, Home page | `94004f6` `fc7db26` `13834ed` `a4e7f08` `17b9e30` (the last needs 8 and `d730758` from 10) | medium |
 | 7 | [A typed search line](#7-a-typed-search-line) | viewer, server | `76c5648` `1865476` `471496a` `edd6ce5` `9b15f4a` `1199373` `342518c` `76384f6` `a7b951d` `2af43d5` `a9a3c4b` `023efde` `6cbdd43` (needs `4d27acc` and `2fa534b` from 5) | large |
 | 8 | [Faster library searches](#8-faster-library-searches) | server, viewer | `90a2009` `a428d52` (needs 7) | medium |
 | 9 | [Tests leave your own logs alone](#9-tests-leave-your-own-logs-alone) | server tests | `c7c5a61` | small |
-| 10 | [Similar images as one item](#10-similar-images-as-one-item) | server, viewer | `d730758` `17a5add` `f7bfbdf` `1e22568` `9f631d1` `225c8e1` `840f663` (needs 7, and 11 before `1e22568`) | large |
+| 10 | [Similar images as one item](#10-similar-images-as-one-item) | server, viewer | `d730758` `17a5add` `f7bfbdf` `1e22568` `9f631d1` `225c8e1` `840f663` `222b9af` (needs 7, and 11 before `1e22568`) | large |
 | 11 | [Changeable keyboard shortcuts](#11-changeable-keyboard-shortcuts) | viewer | `b2e331b` (needs `17a5add` and `f7bfbdf` from 10) | medium |
 | 12 | [Videos the browser can't decode](#12-videos-the-browser-cant-decode) | viewer | `7a12c3b` `982daa3` | medium |
 | 13 | [Jobs keep their results when the database is busy](#13-jobs-keep-their-results-when-the-database-is-busy) | server, viewer | `6ebb2a5` `114e4f4` `4dde266` `89ab50a` `f0a0d61` `e12da72` (`114e4f4` needs `4d27acc` from 5) | medium |
@@ -104,6 +104,8 @@ gitGraph
   commit id: "39acbca in the example"
   commit id: "840f663 hide exact copies"
   commit id: "71a00d5 dates only move forward"
+  commit id: "bccdf57 linked dates stay"
+  commit id: "222b9af hide 100% matches"
 ```
 
 ### Taking everything
@@ -111,7 +113,7 @@ gitGraph
 ```bash
 git remote add wulf https://github.com/vampiricwulf/loki.git
 git fetch wulf
-git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5
+git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5 bccdf57 222b9af
 ```
 
 The result is the same as this fork's `master`, apart from this guide and the README.
@@ -174,7 +176,7 @@ A missing ffmpeg, a timeout or a cancellation still fail, and callers that proce
 
 ## 5. Date sort uses the file's real modified time
 
-Commits `4d27acc` (server), `2fa534b` (viewer), `18b584e` (File Info card), `caa36a8` (Media Browser checkbox), `8dca9af` (Media Browser column) and `71a00d5` (dates only move forward).
+Commits `4d27acc` (server), `2fa534b` (viewer), `18b584e` (File Info card), `caa36a8` (Media Browser checkbox), `8dca9af` (Media Browser column), `71a00d5` (dates only move forward) and `bccdf57` (the Modified Time step and linked files).
 
 Sorting by Date used the tag's `created_at`. The Go server writes that in seconds and the desktop app writes it in milliseconds, and re-tagging resets it. A batch of re-tagged videos (mp4, m4v) would jump to the top whatever their file dates were. The fork adds a `media.mtime` column (milliseconds since the epoch) holding the file's own modified time, and both query builders sort on it.
 
@@ -217,6 +219,11 @@ When `mtime` is unknown, it falls back to the tag's `created_at`, converted to m
   - The names of a hard-linked file share one date on disk, and the Hard Link Duplicates job of feature 20 leaves the oldest there. Before this commit, listing such a folder gave every one of those library items that shared date.
   - A file that was modified still moves up. A file whose date was set back keeps the stored one.
   - Take it with `1c537e0` if you take feature 20. It needs only `4d27acc`.
+
+- **`bccdf57`, the Modified Time step and linked files.** With **Overwrite Existing**, the step of `4d27acc` gave every name of a hard-linked file the one date they share on disk. It now leaves the stored date of such a file alone unless the date on disk is newer.
+  - An item without a date is still filled, and a file with one name follows the disk as before.
+  - It reads the link count through the `fileid` package, so it needs `b40854a` from feature 20, and `4d27acc`.
+  - Checked on a throwaway server with four generated files, three of them names of one file: after the step ran with Overwrite the three kept their own dates, and after the file was given a newer date all three took it.
 
 ## 6. Workflow ordering, examples, and running from Home
 
@@ -344,7 +351,7 @@ Commit `c7c5a61`. Running the Go tests added entries to the developer's real `qu
 
 ## 10. Similar images as one item
 
-Commits `d730758` (job and API), `17a5add` (helper), `f7bfbdf` (the library), `1e22568` (the side bar), `9f631d1` (the least censored file first) and `840f663` (exact copies). The side bar's keys are part of feature 11's list, so take `b2e331b` before it.
+Commits `d730758` (job and API), `17a5add` (helper), `f7bfbdf` (the library), `1e22568` (the side bar), `9f631d1` (the least censored file first), `840f663` (exact copies) and `222b9af` (100% matches). The side bar's keys are part of feature 11's list, so take `b2e331b` before it.
 
 A library with several sizes, crops or edits of the same picture lists it once, with a number for how many files there are. Opening it shows the others in a faded bar at the side.
 
@@ -379,6 +386,13 @@ Within a step the order is as before: most pixels, then the bigger file. A file 
 - The bar leaves out copies of the open picture, and shows only one of any other identical files. The number on a library item counts the same way. The list itself doesn't change.
 - Files are copies when their stored hash and size are the same. The hash covers the first 3 MB, which is enough to leave a file out of a view. A file that hasn't been hashed is like no other.
 - The server answers with the copies too: `copies` in `GET /api/similar-sets`, `copyOf` in `GET /api/similar-sets/near`. With an older server nothing is left out.
+
+**`222b9af`: files that score 100% can be left out too.** The same picture saved again, in another format or at another size has other bytes, so it isn't a copy, but the two score 100.0% and look the same. The setting of `840f663` becomes a choice of three, **Hide Similar Images That Are**: **Copies or 100% Matches** (the default), **Exact Copies**, or **Nothing**. A stored "No" for the old setting becomes Nothing. The desktop app and the web viewer were checked by their tests, not by eye.
+- Two files match when their scans score 99.95% or more, which is what shows as 100.0%, directly or through other files of the group.
+- Two things can score that high without being the same picture, and they stay in view. A GIF is scanned as one frame, so a GIF matches nothing. A file with other censor tags than the one shown (the levels of `9f631d1`) isn't left out either: at the scan's size a small mosaic barely moves the score.
+- The Group Similar job records the matches, in a new `look` column of `similar_member`, so **run it once** after taking this. Until then the choice leaves out only exact copies. The viewer reads a library without the column as before.
+- The server answers with `matches` in `GET /api/similar-sets` and `matchOf` in `GET /api/similar-sets/near`.
+- It needs `840f663`. No screenshot was taken of it.
 
 | Moving with Up and Down | Settings |
 |---|---|
@@ -542,7 +556,7 @@ Commits `b40854a` (uploads), `1c537e0` (the job) and `39acbca` (a step in the Li
 - Files are compared by size, then by their first and last 4 KB, then by a SHA-256 of all of it. The stored hash isn't used: it covers the first 3 MB, and is out of date for a file changed since.
 - The link is made under a temporary name and then takes the file's place, so there is a file at every path at every moment. A file that changed since it was read, is open in another program or is read-only is skipped.
 - Files on different drives aren't linked, nor are drives without hard links, such as exFAT. At the drive's limit of names for one file (1,024 on NTFS) it starts another one.
-- Linked files share one modified date. They get the oldest. The job doesn't change the dates stored in the library; with feature 5, take `71a00d5` too, or listing a folder afterwards gives its items the shared date.
+- Linked files share one modified date. They get the oldest. The job doesn't change the dates stored in the library; with feature 5, take `71a00d5` and `bccdf57` too, or listing a folder afterwards, or the Modified Time step with Overwrite, gives its items the shared date.
 - **Dry Run** reports the files and the space without changing anything.
 
 In a test with 1,600 generated PNG files, 1,100 of them identical, 502 files were left on the disk.
