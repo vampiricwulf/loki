@@ -36,6 +36,7 @@ The version in `package.json` is the same as upstream's (2.41.0), and the fork d
 | 26 | [How censored each look-alike is](#26-how-censored-each-look-alike-is) | server, viewer | `673e015` (needs 10, and 21 up to `d035654`) | small |
 | 27 | [Autoplay skips censored versions](#27-autoplay-skips-censored-versions) | viewer | `4e69193` (needs 25 and 26) | small |
 | 28 | [Autoplay loads the next file ahead](#28-autoplay-loads-the-next-file-ahead) | viewer | `5142824` (needs 27) | small |
+| 29 | [Autoplay keeps the next video ready](#29-autoplay-keeps-the-next-video-ready) | viewer | `900e4a6` (needs 12, 23 and 28) | small |
 
 Each commit makes one change. The history is a straight line on top of upstream `master`:
 
@@ -140,6 +141,7 @@ gitGraph
   commit id: "673e015 censor levels"
   commit id: "4e69193 autoplay: skip censored"
   commit id: "5142824 autoplay: next file loaded ahead"
+  commit id: "900e4a6 autoplay: next video kept ready"
 ```
 
 ### Taking everything
@@ -147,7 +149,7 @@ gitGraph
 ```bash
 git remote add wulf https://github.com/vampiricwulf/loki.git
 git fetch wulf
-git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5 bccdf57 222b9af 2f354b2 8a75c0c 455c239 0fd2195 4da2dce aacd623 d035654 de1d35e cb48fa0 f6c2ffd 4293b75 554bf23 98c146e d6004d0 7eefe8e bc2338d 458e465 ffc4869 dfcef00 0b06216 028f097 09d7b00 ac794d9 673e015 4e69193 5142824
+git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5 bccdf57 222b9af 2f354b2 8a75c0c 455c239 0fd2195 4da2dce aacd623 d035654 de1d35e cb48fa0 f6c2ffd 4293b75 554bf23 98c146e d6004d0 7eefe8e bc2338d 458e465 ffc4869 dfcef00 0b06216 028f097 09d7b00 ac794d9 673e015 4e69193 5142824 900e4a6
 ```
 
 The result is the same as this fork's `master`, apart from this guide and the README.
@@ -846,7 +848,7 @@ Autoplay showed a file and only then asked for it, so every change began with a 
 - **What comes next** (`autoPlayNext` in `autoplay-group.ts`): the next file of the group being played, which goes round, and the next item of the list. The censored versions autoplay skips (feature 27) are not loaded. In comic mode it is the page after the two on screen. Nothing is loaded ahead without autoplay, behind a peek, in battle mode, or by a second pane.
 - **How it is loaded** (`src/renderer/prefetch.ts`): the way the file's viewer will ask for it. That is the same address, with the number the pane counts for a file changed on disk, and where the pane shows thumbnails, the thumbnail's lookup under the viewer's own query name and then the thumbnail. The detail pane now picks its viewer through `playerKind` in that file, so the two cannot disagree about a file.
 - **A picture** is held and decoded until it is let go. A GIF's frame information is read as well, so its loops are known at once.
-- **A video** is read in a muted player that is never shown. Players do not share what they have read, so this saves the reading of the file, not the start of the player. A video that would be streamed (HLS) is left alone, since the stream is made on the server when asked for. Sound files are not loaded ahead.
+- **A video** is read in a muted player that is never shown. Players do not share what they have read, so this saves the reading of the file, not the start of the player: feature 29 is for that. A video that would be streamed (HLS) is left alone, since the stream is made on the server when asked for. Sound files are not loaded ahead.
 - **Prefetch Next File**, a new autoplay setting, is Yes by default. With No, each file is loaded when it is shown, as before.
 
 Tests: `prefetch.test.tsx` loads each kind of file ahead, then shows it in its real viewer and compares what the two asked for. `autoplay-group.test.ts` has which files come next, and `detail-on-screen.test.tsx` what the detail pane passes on.
@@ -865,3 +867,31 @@ Measured on generated files: noisy 4000×3000 PNGs of 31 to 34 MB, two three-sec
 - With three of the PNGs as one item (the web viewer only, sets written into the database by hand, a time of 2 seconds and 2 loops), 16 of 20 one-second changes took 30 to 131 ms to load without it, and none did with it. Three of the 20 were loaded but had to be decoded again, in 113 to 122 ms: the item after the group both times, and the group's first file once. Two files were held ahead in that run, against one in the runs above.
 
 Not run: the pane showing thumbnails, HLS, files on a slow disk or a network share, and a group in the desktop app. The setting was changed in the stored settings, not through the settings panel.
+
+## 29. Autoplay keeps the next video ready
+
+Commit `900e4a6`, which needs feature 28, and features 12 and 23 for the lines of the video player it changes.
+
+Loading a video ahead (feature 28) did not help its start: a player made when the file is shown has nothing to show until it has opened the file again. The video autoplay shows next now waits in the player that will show it.
+- **The player that waits** (`standby` on `Video`): the detail pane draws it beside the file on screen, with the key it will have when it is shown, so React keeps the same element. It is out of the page's flow, one pixel in size and hidden, paused and muted. While it waits it is not the player: it sends no length, time, loop, track or subtitle, starts no conversion, and stands nothing in for a file it cannot play.
+- **When its file is shown** it does what its load would have done, before the first paint: the pane's `handleLoad` (size, length, playing state), the check for a video with sound but no picture, and the audio tracks. A failure while it waited is cleared, so it gets the tries a player gets. A time asked of the video before it is not applied to it: on a new player that came before its load, and here it would be a seek after it. While it waits it has `preload="auto"`, since it has no autoplay to make the browser read on.
+- **Which video** (`canStandBy` in `prefetch.ts`): the soonest file ahead that is a video played from its file. Not where the pane shows thumbnails, not a video that would be streamed (HLS), and not with two pages. That file is left out of what feature 28 loads, so it is not read twice. It goes by the same setting, Prefetch Next File.
+
+Tests: `video-standby.test.tsx` shows the real `Video` waiting and then shown, and checks that it is the same element, what it sends before and after, and the cases above. `detail-on-screen.test.tsx` has which video the pane keeps ready, and `prefetch.test.tsx` has `canStandBy`.
+
+Measured in the packaged desktop app on a scratch profile, on generated files: two pictures and four three-second videos with sound, of four different shapes, with a time of 3 seconds. A script in the page recorded each video at the moment it became the file shown.
+
+| | Without | With |
+| --- | --- | --- |
+| The player when shown | nothing loaded, no frame decoded | loaded, 4 frames decoded |
+| Holds a picture when shown, and at the next paint | no | yes |
+| `playing` after | 27 to 80 ms | 2 to 5 ms |
+| Size when shown, with Scale Mode on cover | the size worked out for the file before, right by 500 ms | right |
+
+- Eight showings each for the first and third rows, four for the picture (read back through a canvas, in a run with web security off) and five for the size.
+- While it waited, each player was paused, muted and one pixel in size. When shown it was playing and not muted, and no seek happened.
+- With a time of 2 seconds and 2 loops (feature 22), each video stayed 6.1 to 6.2 seconds, two loops of a three-second video, and each picture 2.0.
+- After waiting about 13 and 20 seconds, a player was `playing` after 4 and 2 ms. After about 38 and 45 seconds it still held its picture when shown, and was `playing` after 44 and 22 ms, in a run where reading the picture back added to that (6 to 23 ms after a 3 second wait in the same kind of run).
+- Telling a waiting player its place every ten seconds, to keep the browser from putting it to sleep, changed none of this after 45 seconds, and was left out.
+
+Not run: the web viewer, a group of look-alikes with a video in it, a video that has to be converted, and files on a slow disk or a network share. The picture check and the 45 second wait were run on a build that still had the ten-second touch, which never came due in the first and was held back by the page script in the second. Leaving out the time asked of the video before, and `preload`, were added after these runs and are covered by the tests only.
