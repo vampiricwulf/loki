@@ -61,7 +61,12 @@ import { createRef } from 'react';
 import { Image } from '../renderer/components/media-viewers/image';
 import { Video } from '../renderer/components/media-viewers/video';
 import { AnimatedGif } from '../renderer/components/media-viewers/animated-gif';
-import { playerKind, prefetchFile, usePrefetch } from '../renderer/prefetch';
+import {
+  canStandBy,
+  playerKind,
+  prefetchFile,
+  usePrefetch,
+} from '../renderer/prefetch';
 
 // jsdom loads no pictures: what is asked for is all there is to see.
 let pictures: { src: string; decoded: boolean }[] = [];
@@ -269,6 +274,21 @@ describe('a video', () => {
     prefetchFile({ path: 'a.mp4' }, options, client);
     expect(players).toHaveLength(1);
   });
+});
+
+// The detail pane keeps such a video ready in a player of its own instead.
+it('a video can wait in a player where the file itself is played', () => {
+  const options = { cache: false as const, version: 0, useHLS: false };
+  expect(canStandBy('a.mp4', options)).toBe(true);
+  expect(canStandBy('a.png', options)).toBe(false);
+  expect(canStandBy('a.gif', options)).toBe(false);
+  expect(canStandBy('a.mp3', options)).toBe(false);
+  expect(canStandBy('a.mp4', { ...options, cache: 'thumbnail_path_600' })).toBe(
+    false
+  );
+  expect(canStandBy('a.mp4', { ...options, useHLS: true })).toBe(true);
+  mockHlsUrl = (path) => `hls:${path}`;
+  expect(canStandBy('a.mp4', { ...options, useHLS: true })).toBe(false);
 });
 
 it('a sound file is not loaded ahead', async () => {

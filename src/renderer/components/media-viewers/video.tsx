@@ -1,4 +1,10 @@
-import React, { useEffect, useContext, useState, useRef } from 'react';
+import React, {
+  useEffect,
+  useContext,
+  useLayoutEffect,
+  useState,
+  useRef,
+} from 'react';
 
 import { useSelector } from '@xstate/react';
 import { useQuery } from '@tanstack/react-query';
@@ -21,6 +27,13 @@ type Props = {
   path: string;
   scaleMode?: ScaleModeOption;
   settable?: boolean;
+  /**
+   * Loaded and waiting to be the player: not seen, heard or played, and in
+   * control of nothing. The detail pane keeps the video autoplay shows next
+   * like this, and shows this same player when its turn comes, since one made
+   * at that moment starts with nothing to show.
+   */
+  standby?: boolean;
   coverSize?: { width: number; height: number };
   playSound?: boolean;
   volume?: number;
@@ -66,7 +79,8 @@ function validateCurrentTime(currentTime: number) {
 
 export function Video({
   path,
-  settable = false,
+  settable: controlling = false,
+  standby = false,
   playSound = false,
   volume = 1.0,
   scaleMode,
@@ -85,6 +99,8 @@ export function Video({
   loadDelay = 0,
   useHLS = false,
 }: Props) {
+  // A player that waits controls nothing yet.
+  const settable = controlling && !standby;
   const { libraryService } = useContext(GlobalStateContext);
   // Pick fields with a shallow compare: videoPlayer is a new object on every
   // SET_ACTUAL_VIDEO_TIME (~4 Hz), which re-rendered every mounted <Video>
@@ -196,7 +212,15 @@ export function Video({
     }
   }, [initialTimestamp, startTime]);
 
+  // Set when a player that waited becomes the player (see `waited` below).
+  const tookOver = useRef(false);
   useEffect(() => {
+    // Not for a player that waited and is now shown: the time is one asked
+    // of the file before it, and its own start is already set.
+    if (tookOver.current) {
+      tookOver.current = false;
+      return;
+    }
     if (mediaRef && mediaRef.current && settable) {
       mediaRef.current.currentTime = timeStamp;
     }
@@ -264,7 +288,7 @@ export function Video({
     return () => {
       video.removeEventListener('timeupdate', handleTimeUpdate);
     };
-  }, [onTimestampChange]);
+  }, [onTimestampChange, settable, mediaRef]);
 
   // Detect the video's frame rate from requestVideoFrameCallback cadence so the
   // controls can step a single frame. Runs only for the controlling (settable)
@@ -344,6 +368,8 @@ export function Video({
     video.addEventListener('loadedmetadata', handleMetadata);
     // Some browsers fire only `loadeddata` reliably for already-cached files.
     video.addEventListener('loadeddata', handleMetadata);
+    // A player that waited has had both by the time it is this player.
+    if (video.readyState >= 1) handleMetadata();
     return () => {
       video.removeEventListener('loadedmetadata', handleMetadata);
       video.removeEventListener('loadeddata', handleMetadata);
@@ -438,6 +464,33 @@ export function Video({
       mediaRef.current.playbackRate = playbackRate;
     }
   }, [playbackRate, settable, path, playablePath]);
+
+  // A player that waited has loaded by the time its file is shown, with
+  // nobody told. What its load would have done is done here, before the first
+  // paint, so that it is not drawn at the size of the file before it.
+  const waited = useRef(standby);
+  useLayoutEffect(() => {
+    if (standby) {
+      waited.current = true;
+      return;
+    }
+    if (!waited.current) return;
+    waited.current = false;
+    tookOver.current = true;
+    // A failure while waiting was not given the tries a player gets.
+    setError(false);
+    const video = mediaRef?.current;
+    // Not loaded yet: its load event does all of this.
+    if (!video || video.readyState < 2) return;
+    if (!playablePath && video.videoWidth === 0) {
+      playConvertedCopy(() => undefined);
+    }
+    handleLoad?.({
+      currentTarget: video,
+      target: video,
+    } as unknown as React.SyntheticEvent<HTMLVideoElement>);
+    // Only the change from waiting to shown.
+  }, [standby]);
 
   const hlsRef = useRef<HlsType | null>(null);
   const [hlsFailed, setHlsFailed] = useState(false);
@@ -685,6 +738,9 @@ export function Video({
     );
   }
 
+  // Nothing stands in for a player that waits and cannot play.
+  if (error && standby) return null;
+
   if (error) {
     console.log('video error:', error);
     return (
@@ -728,7 +784,9 @@ export function Video({
               : {}
           }
           ref={mediaRef}
-          className={`Video ${scaleMode} ${orientation}`}
+          className={`Video ${scaleMode} ${orientation}${
+            standby ? ' standby' : ''
+          }`}
           onLoadedData={(e) => {
             // Undecodable video beside sound the browser knows plays as sound
             // alone, with no error. A file that only has sound looks the same;
@@ -752,7 +810,8 @@ export function Video({
               mediaRef.current.currentTime = startTime;
             }
 
-            handleLoad && handleLoad(e);
+            // The load of a player that waits is not the shown file's.
+            if (!standby) handleLoad && handleLoad(e);
           }}
           onError={(err) => {
             console.log('video error:', err.currentTarget?.error?.code);
@@ -776,7 +835,7 @@ export function Video({
           onDoubleClick={(e) => {
             e.preventDefault();
           }}
-          muted={!playSound}
+          muted={standby || !playSound}
           src={
             hlsActive && hlsReady
               ? undefined
@@ -784,7 +843,9 @@ export function Video({
           }
           controls={showControls}
           controlsList={'nodownload nofullscreen'}
-          autoPlay
+          autoPlay={!standby}
+          // Without autoplay a browser may read no further than the header.
+          preload={standby ? 'auto' : undefined}
           loop={!hlsActive}
         >
           {settable && availableSubtitle && (

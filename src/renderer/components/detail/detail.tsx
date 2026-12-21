@@ -34,7 +34,7 @@ import { useFileOnScreen } from '../../on-screen';
 import FilePathInfo from '../metadata/file-path-info';
 import { setDetailPeek, useDetailPeek } from '../../detail-peek';
 import { autoPlayNext } from '../../autoplay-group';
-import { Ahead, playerKind, usePrefetch } from '../../prefetch';
+import { Ahead, canStandBy, playerKind, usePrefetch } from '../../prefetch';
 
 function resizeToCover(
   parentWidth: number,
@@ -83,7 +83,9 @@ function getPlayer(
   coverSize: { width: number; height: number },
   imageCache: 'thumbnail_path_1200' | 'thumbnail_path_600' | false,
   startTime = 0,
-  version = 0
+  version = 0,
+  // Kept ready for when its file is shown (see `ready` in Detail).
+  standby = false
 ) {
   // The viewer is chosen where loading ahead (prefetch.ts) can see the choice:
   // it has to ask for a file the way its viewer will.
@@ -105,6 +107,7 @@ function getPlayer(
         startTime={startTime}
         version={version}
         useHLS={settings.useHLS}
+        standby={standby}
       />
     );
   }
@@ -225,11 +228,22 @@ export function Detail({ offset = 0 }: { offset?: number }) {
       offset === 0 && !peekPath ? autoPlayNext(state.context) : NOTHING_AHEAD,
     sameAhead
   );
-  usePrefetch(ahead, {
+  const shownAs = {
     cache: settings.detailImageCache,
     version: mediaVersion,
     useHLS: settings.useHLS,
-  });
+  };
+  // A video cannot be loaded ahead like a picture, since players do not share
+  // what they have read. The soonest one waits below in a player of its own,
+  // which is the player shown when its turn comes: it has the same key there.
+  // Not with two pages, where the second one shows the next file itself.
+  const ready = settings.comicMode
+    ? undefined
+    : ahead.find(
+        (file) => file.path !== item?.path && canStandBy(file.path, shownAs)
+      );
+  const readyRef = useRef<HTMLVideoElement>(null);
+  usePrefetch(ready ? ahead.filter((file) => file !== ready) : ahead, shownAs);
 
   if (settings.controlMode === 'touchpad') {
     events = {};
@@ -539,6 +553,20 @@ export function Detail({ offset = 0 }: { offset?: number }) {
           item.timeStamp,
           mediaVersion
         )}
+        {ready
+          ? getPlayer(
+              ready.path,
+              readyRef,
+              handleLoad,
+              settings,
+              orientation,
+              coverSize,
+              settings.detailImageCache,
+              ready.timeStamp,
+              mediaVersion,
+              true
+            )
+          : null}
       </div>
       {settings.showDescriptionOverlay ? (
         <DescriptionOverlay

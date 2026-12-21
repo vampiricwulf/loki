@@ -38,6 +38,19 @@ export function playerKind(path: string, cache: ImageCache): PlayerKind | null {
   return path.split('.').pop()?.toLowerCase() === 'gif' ? 'gif' : 'image';
 }
 
+/**
+ * Whether a file can wait in a player of its own until it is shown: a video
+ * played from its file. Not its thumbnail, which is loaded ahead like any
+ * other, and not a stream, which is made on the server when asked for and is
+ * not started for a file that may never be shown.
+ */
+export function canStandBy(
+  path: string,
+  { cache, useHLS }: Pick<PrefetchOptions, 'cache' | 'useHLS'>
+): boolean {
+  return playerKind(path, cache) === 'video' && !cache && !(useHLS && hlsUrl);
+}
+
 const HOUR = 1000 * 60 * 60;
 
 // Held until it is let go: a picture nothing refers to can be dropped again
@@ -55,8 +68,10 @@ function loadPicture(address: string): () => void {
 
 // A player nobody sees or hears. Players do not share what they have read, so
 // this saves the reading of the file (the browser's cache on the web, the
-// disk's in the desktop app), not the start of the player. The browser stops
-// reading ahead by itself once it has a stretch of the video.
+// disk's in the desktop app), not the start of the player: for that the detail
+// pane keeps the next video in the player that will show it (canStandBy), and
+// only a second video ahead comes here. The browser stops reading ahead by
+// itself once it has a stretch of the video.
 function loadVideo(address: string): () => void {
   const player = document.createElement('video');
   player.muted = true;
@@ -103,9 +118,7 @@ export function prefetchFile(
         ['media', 'preview', path, cache, startTime, version],
         startTime
       );
-    } else if (!(useHLS && hlsUrl)) {
-      // A stream is made on the server when asked for: that is not started
-      // for a file that may never be shown.
+    } else if (canStandBy(path, { cache, useHLS })) {
       load(mediaUrl(path, version));
     }
   } else if (kind === 'gif' || kind === 'image') {

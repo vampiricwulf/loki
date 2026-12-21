@@ -4,6 +4,18 @@
   margin: auto;
 }
 
+/* A player kept ready for the next file: out of the page's flow and size, so
+   it moves nothing and adds nothing to scroll, and not drawn. */
+.Video.standby {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 1px !important;
+  height: 1px !important;
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .VideoConverting {
   position: absolute;
   inset: 0;
