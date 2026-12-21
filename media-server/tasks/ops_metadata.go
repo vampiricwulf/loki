@@ -238,7 +238,7 @@ func prepareHashOp(run *ItemRun) (*ItemProcessor, error) {
 						// after this file, so that all end up as one file and
 						// not as two pairs.
 						var copies []*seenFile
-						if outcome == identCopy {
+						if outcome == identCopy || outcome == identOptimized {
 							copies = append(copies, f)
 						}
 						for _, c := range append(copies, ident.takeCopies()...) {
@@ -298,13 +298,16 @@ func prepareHashOp(run *ItemRun) (*ItemProcessor, error) {
 			}
 			say := func(format string, a ...any) { run.Queue.PushJobStdout(run.Job.ID, fmt.Sprintf(format, a...)) }
 			sayReadThrough(ident, say)
-			if n(identFresh)+n(identCopy)+n(identLinked)+n(identChanged)+n(identStale) == 0 {
+			if n(identFresh)+n(identCopy)+n(identLinked)+n(identOptimized)+n(identChanged)+n(identStale) == 0 {
 				return nil
 			}
 			say("Contents: %d new, %d a copy of another entry, %d another name of a linked file, %d changed and cleared to be worked out again",
 				n(identFresh), n(identCopy), n(identLinked), n(identChanged))
 			if nowLinked.Load() > 0 {
 				say("Linked %d file(s) to a copy in the library, freeing %s", nowLinked.Load(), media.FormatBytes(freed.Load()))
+			}
+			if n(identOptimized) > 0 {
+				say("%d GIF(s) were optimized since they were processed: they keep their tags, faces and fingerprint", n(identOptimized))
 			}
 			if n(identStale) > 0 {
 				say("%d have other bytes than the ones their tags, faces and fingerprint were made from. They were left as they are. "+

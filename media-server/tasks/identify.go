@@ -49,6 +49,7 @@ const (
 	identLinked                           // another name of a file that has a number
 	identFresh                            // a content no other entry has
 	identCopy                             // a content another entry has
+	identOptimized                        // written again smaller by gif_optimizer; its results are kept
 	identChanged                          // other bytes than its results were made from; those are cleared
 	identStale                            // other bytes than its results were made from; left as it is
 )
@@ -431,6 +432,11 @@ func (id *identifier) settleOne(ctx context.Context, f *seenFile, force bool, po
 		}
 		fallthrough
 	case e.content != 0, e.hash != "" && (e.hash != f.head || (e.size > 0 && e.size != f.size)):
+		if optimizedInPlace(f, e) {
+			// The same picture in other bytes: what was worked out holds.
+			outcome = identOptimized
+			break
+		}
 		if !policy.redo {
 			return identStale, nil
 		}
@@ -448,6 +454,11 @@ func (id *identifier) settleOne(ctx context.Context, f *seenFile, force bool, po
 		outcome = identCopy
 		if f.secondName {
 			outcome = identLinked
+		}
+	}
+	if outcome == identOptimized {
+		if err := media.RememberOriginal(id.db, media.ContentKey{Size: e.contentLen, Head: e.head, Whole: e.whole}, f.key()); err != nil {
+			return 0, err
 		}
 	}
 	return outcome, id.record(f, content, e)
@@ -1153,7 +1164,7 @@ func identifyIngested(ctx context.Context, db *sql.DB, id *identifier, added, ch
 	go func() { readers.Wait(); close(seen) }()
 
 	kinds := allSharedResults(ActiveEmbedModel().ID)
-	var fresh, copies, linked, moved, cleared, left, unread, done int
+	var fresh, copies, linked, moved, optimized, cleared, left, unread, done int
 	var nowLinked int
 	var freed int64
 	next := time.Now().Add(scanHeartbeatInterval)
@@ -1181,7 +1192,9 @@ func identifyIngested(ctx context.Context, db *sql.DB, id *identifier, added, ch
 			if !it.added {
 				// A file that was written again at a name of a linked file
 				// holds what it held, and is a copy now.
-				if link && outcome == identUnchanged {
+				// The names of a linked file that was optimized were each
+				// written on their own, too.
+				if link && (outcome == identUnchanged || outcome == identOptimized) {
 					done, bytes, err := id.linkToCopy(ctx, it.f)
 					if done {
 						nowLinked++
@@ -1220,6 +1233,8 @@ func identifyIngested(ctx context.Context, db *sql.DB, id *identifier, added, ch
 			copies++
 		case outcome == identLinked && it.added:
 			linked++
+		case outcome == identOptimized:
+			optimized++
 		case outcome == identChanged:
 			cleared++
 			redone = append(redone, it.path)
@@ -1270,6 +1285,9 @@ func identifyIngested(ctx context.Context, db *sql.DB, id *identifier, added, ch
 		say("Linked %d file(s) to the copy the library already had, freeing %s", nowLinked, media.FormatBytes(freed))
 	}
 	sayReadThrough(id, say)
+	if optimized > 0 {
+		say("%d GIF(s) were optimized since they were processed: they keep their tags, faces and fingerprint", optimized)
+	}
 	if cleared > 0 {
 		say("%d changed since they were processed: their tags, faces and fingerprint were cleared for the next step to work out again", cleared)
 	}

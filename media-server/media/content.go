@@ -56,6 +56,9 @@ func EnsureContentSchema(db *sql.DB) error {
 	)`); err != nil {
 		return fmt.Errorf("content schema: %w", err)
 	}
+	if err := ensureContentOriginals(db); err != nil {
+		return fmt.Errorf("content schema: %w", err)
+	}
 	have := map[string]bool{}
 	rows, err := db.Query(`SELECT name FROM pragma_table_info('media')`)
 	if err != nil {
@@ -104,13 +107,19 @@ func HasContentColumns(db *sql.DB) bool {
 }
 
 // SweepContent removes the content rows no entry points at, and tells how
-// many there were.
+// many there were. What such a content was made from goes with it.
 func SweepContent(db *sql.DB) (int64, error) {
 	res, err := db.Exec(`DELETE FROM content WHERE NOT EXISTS (SELECT 1 FROM media WHERE media.content_id = content.id)`)
 	if err != nil {
 		return 0, err
 	}
-	return res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil || n == 0 {
+		return n, err
+	}
+	_, err = db.Exec(`DELETE FROM content_original WHERE NOT EXISTS (SELECT 1 FROM content c
+		WHERE c.size = now_size AND c.head = now_head AND c.whole = now_whole)`)
+	return n, err
 }
 
 // PathGone tells whether a local file is missing while its drive or storage
