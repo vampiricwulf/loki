@@ -489,6 +489,9 @@ components:
         textMmproj:
           type: string
           description: Vision projector override (default the mmproj*.gguf beside the model).
+        gifOptimizerPath:
+          type: string
+          description: The gif_optimizer program Ingest's optimize-gifs option runs. Empty = the one on PATH.
         textParallel:
           type: integer
           description: Requests one engine decodes together (1-8, default 8).
@@ -685,6 +688,9 @@ components:
         textMmproj:
           type: string
           description: Omitted keeps the stored value; empty = beside the model.
+        gifOptimizerPath:
+          type: string
+          description: Omitted keeps the stored value; empty = gif_optimizer on PATH.
         textParallel:
           type: integer
           minimum: 1

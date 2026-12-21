@@ -956,6 +956,26 @@
             </div>
 
             <div class="config-card config-card--purple">
+              <div class="section-title">🎞️ GIF optimizer</div>
+              <div class="fields">
+                <div class="field">
+                  <label class="label" for="gif-optimizer-path">Program</label>
+                  <input
+                    id="gif-optimizer-path"
+                    class="input"
+                    type="text"
+                    placeholder="automatic: gif_optimizer on the PATH"
+                    value="{{.Config.GIFOptimizerPath}}"
+                  />
+                  <small class="hint">
+                    Where gif_optimizer 0.3.0 or later is on this machine.
+                    Ingest uses it when "Optimize new GIFs" is ticked.
+                  </small>
+                </div>
+              </div>
+            </div>
+
+            <div class="config-card config-card--purple">
               <div class="section-title">📦 Data Transfer</div>
               <div class="fields">
                 <div class="field">
@@ -2446,6 +2466,7 @@
             parseInt(document.getElementById('text-capture-max-tokens').value, 10) || 0,
           textModel: document.getElementById('text-model').value.trim(),
           textMmproj: document.getElementById('text-mmproj').value.trim(),
+          gifOptimizerPath: document.getElementById('gif-optimizer-path').value.trim(),
           textParallel:
             parseInt(document.getElementById('text-parallel').value, 10) || 0,
           textBatch:

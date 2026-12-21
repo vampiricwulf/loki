@@ -109,6 +109,11 @@ type Config struct {
 	// Overridable via the LOWKEY_EXTRACTORS env var.
 	ExtractorsPath string `json:"extractorsPath,omitempty"`
 
+	// GIFOptimizerPath is the gif_optimizer program Ingest's "Optimize new
+	// GIFs" runs. Empty means the one on PATH. Overridable via the
+	// LOWKEY_GIF_OPTIMIZER env var.
+	GIFOptimizerPath string `json:"gifOptimizerPath,omitempty"`
+
 	// Text generation (descriptions and every other image -> text or
 	// text -> text job) runs loki-scribe, the standalone engine for
 	// Qwen3.5/3.8 ("qwen35") GGUF models. Like the other loki-* engines it
@@ -927,6 +932,9 @@ func applyEnvOverrides(c *Config) {
 	}
 	if v := os.Getenv("LOWKEY_EXTRACTORS"); v != "" {
 		c.ExtractorsPath = v
+	}
+	if v := os.Getenv("LOWKEY_GIF_OPTIMIZER"); v != "" {
+		c.GIFOptimizerPath = strings.TrimSpace(v)
 	}
 	if v := os.Getenv("LOWKEY_TEXT_MODEL"); v != "" {
 		c.TextModel = strings.TrimSpace(v)

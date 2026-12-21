@@ -123,6 +123,8 @@ func ingestLocalTaskWithOptions(j *jobqueue.Job, q *jobqueue.Queue, mu *sync.Mut
 		changedFiles   []string // in the library, with another size or date than was last seen
 		existingCount  int
 		flushedInserts int
+		newGIFs        []scannedFile // to be optimized before they are added
+		fresh          int           // GIFs that may still be downloading
 	)
 	discovered := func() int { return len(allFiles) }
 	reportProgress := func() {
@@ -137,6 +139,15 @@ func ingestLocalTaskWithOptions(j *jobqueue.Job, q *jobqueue.Queue, mu *sync.Mut
 		}
 		flushedInserts += n
 		reportProgress()
+		return nil
+	}
+	add := func(f scannedFile) error {
+		allFiles = append(allFiles, f.path)
+		batch.Add(f.path, f.size, f.mtimeMs)
+		insertedFiles = append(insertedFiles, f.path)
+		if batch.Full() {
+			return flush()
+		}
 		return nil
 	}
 	// finishPartial makes whatever streamed in before a cancel/error durable
@@ -183,25 +194,52 @@ scanLoop:
 			if !ok {
 				break scanLoop
 			}
-			allFiles = append(allFiles, f.path)
 			if seen, exists := existingPaths[f.path]; exists {
+				allFiles = append(allFiles, f.path)
 				existingCount++
 				if seen.known && f.mtimeMs != 0 && (seen.size != f.size || seen.mtimeMs != f.mtimeMs) {
 					changedFiles = append(changedFiles, f.path)
 				}
 				continue
 			}
-			batch.Add(f.path, f.size, f.mtimeMs)
-			insertedFiles = append(insertedFiles, f.path)
-			if batch.Full() {
-				if err := flush(); err != nil {
-					return fail("Error writing to database", err)
+			if opts.OptimizeGIFs && ident != nil && isGIF(f.path) {
+				if age := time.Since(time.UnixMilli(f.mtimeMs)); age.Abs() < gifSettled {
+					fresh++
+				} else {
+					newGIFs = append(newGIFs, f)
 				}
+				continue
+			}
+			if err := add(f); err != nil {
+				return fail("Error writing to database", err)
 			}
 		}
 	}
 	if err := flush(); err != nil {
 		return fail("Error writing to database", err)
+	}
+	say := func(format string, a ...any) { q.PushJobStdout(j.ID, fmt.Sprintf(format, a...)) }
+	if fresh > 0 {
+		say("%d GIF(s) were written less than %d minutes ago and may still be downloading. They were left for the next run", fresh, int(gifSettled.Minutes()))
+	}
+	if len(newGIFs) > 0 {
+		left, err := ident.addNewGIFs(ctx, newGIFs, opts.OptimizeGIFsLossy, add, say)
+		if err == nil {
+			err = flush()
+		}
+		if ctx.Err() != nil {
+			finishPartial()
+			<-walkDone
+			say("Task was canceled")
+			_ = q.CancelJob(j.ID)
+			return ctx.Err()
+		}
+		if err != nil {
+			return fail("Error adding GIFs", err)
+		}
+		if left > 0 {
+			say("%d new GIF(s) were left out until they can be optimized", left)
+		}
 	}
 
 	if extra := walkWarnings.Load() - maxWalkWarnings; extra > 0 {
@@ -233,7 +271,6 @@ scanLoop:
 	// was changed is noticed.
 	outputs := insertedFiles
 	if ident != nil && len(insertedFiles)+len(changedFiles) > 0 {
-		say := func(format string, a ...any) { q.PushJobStdout(j.ID, fmt.Sprintf(format, a...)) }
 		redone, err := identifyIngested(ctx, q.Db, ident, insertedFiles, changedFiles, opts.RedoChanged, opts.Link, say)
 		outputs = append(append([]string{}, insertedFiles...), redone...)
 		if ctx.Err() != nil {

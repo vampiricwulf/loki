@@ -20,6 +20,12 @@ var ingestOptions = []TaskOption{
 	{Name: "link", Label: "Link identical files", Type: "bool",
 		Description: "A new file with the same bytes as one already in the library on the same drive becomes another name of that file (a hard link), so the bytes are stored once. " +
 			"So does a file of the library that another program wrote again as a copy of its own. Both stay in the library. Local folders only."},
+	{Name: "optimize-gifs", Label: "Optimize new GIFs", Type: "bool",
+		Description: "A new GIF is written again smaller by gif_optimizer before it is hashed, so the hash it gets stays right. The picture is not changed. " +
+			"A GIF the library has is left alone, and one written in the last two minutes waits for the next run. " +
+			"Needs gif_optimizer (see the Config page); without it new GIFs are left for a later run. Local folders only."},
+	{Name: "optimize-gifs-lossy", Label: "Also merge look-alike GIF frames", Type: "bool",
+		Description: "With Optimize new GIFs: frames that differ only by dithering noise become one. Smaller files that look the same but are not the same pixel for pixel."},
 	{Name: "redo-changed", Label: "Redo results for files that changed", Type: "bool",
 		Description: "A file that was changed after it was processed has tags, faces and a fingerprint of its old bytes. " +
 			"Ticked, those are cleared and the file is handed to the next step to be worked out again. " +
@@ -28,14 +34,16 @@ var ingestOptions = []TaskOption{
 
 // IngestOptions holds the optional follow-up task flags for ingestion
 type IngestOptions struct {
-	Recursive   bool      // For local ingestion: scan directories recursively
-	Transcript  bool      // Create transcript metadata task for each file
-	Description bool      // Create description metadata task for each file
-	FileMeta    bool      // Create file metadata (hash, dimensions) task for each file
-	AutoTag     bool      // Create ONNX autotag task for each file
-	RedoChanged bool      // Clear the results of files whose bytes changed, and output them
-	Link        bool      // Hard-link a new file to the copy the library already has
-	Tags        []TagInfo // Tags to apply to each ingested file
+	Recursive         bool      // For local ingestion: scan directories recursively
+	Transcript        bool      // Create transcript metadata task for each file
+	Description       bool      // Create description metadata task for each file
+	FileMeta          bool      // Create file metadata (hash, dimensions) task for each file
+	AutoTag           bool      // Create ONNX autotag task for each file
+	RedoChanged       bool      // Clear the results of files whose bytes changed, and output them
+	Link              bool      // Hard-link a new file to the copy the library already has
+	OptimizeGIFs      bool      // Have gif_optimizer write new GIFs smaller before they are hashed
+	OptimizeGIFsLossy bool      // Let it merge frames that only look the same
+	Tags              []TagInfo // Tags to apply to each ingested file
 }
 
 // parseIngestOptions parses arguments to extract ingest options
@@ -53,6 +61,8 @@ func parseIngestOptions(args []string) (IngestOptions, []string) {
 	opts.AutoTag, _ = parsed["autotag"].(bool)
 	opts.RedoChanged, _ = parsed["redo-changed"].(bool)
 	opts.Link, _ = parsed["link"].(bool)
+	opts.OptimizeGIFs, _ = parsed["optimize-gifs"].(bool)
+	opts.OptimizeGIFsLossy, _ = parsed["optimize-gifs-lossy"].(bool)
 
 	// Also support legacy short flags for recursive
 	for _, arg := range args {
@@ -70,6 +80,7 @@ func parseIngestOptions(args []string) (IngestOptions, []string) {
 		"--filemeta": true, "--file-meta": true,
 		"--autotag": true, "--auto-tag": true,
 		"--redo-changed": true, "--link": true,
+		"--optimize-gifs": true, "--optimize-gifs-lossy": true,
 	}
 	for _, arg := range args {
 		lower := strings.ToLower(arg)

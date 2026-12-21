@@ -594,6 +594,7 @@
           <li><strong>jwtSecret</strong> - JWT signing secret (auto-generated if unset)</li>
           <li><strong>setupComplete</strong> - Set by the setup wizard; clear it to re-run the wizard</li>
           <li><strong>discordToken</strong> - Discord token for media export</li>
+          <li><strong>gifOptimizerPath</strong> - the gif_optimizer program (0.3.0 or later) that Ingest's <em>Optimize new GIFs</em> runs (default: the one on the PATH; <code>LOWKEY_GIF_OPTIMIZER</code> overrides it)</li>
         </ul>
         <h4>LLM &amp; Vision</h4>
         <ul>
@@ -834,6 +835,16 @@
         <h3 id="local-ingest">Local Directories</h3>
         <p>
           Scan local directories to add media files to the database. Supports recursive scanning for nested folders.
+        </p>
+        <p>
+          With <strong>Optimize new GIFs</strong> ticked, a new GIF is written again smaller by
+          gif_optimizer, a separate program, before it is hashed, so its hash stays right. The
+          picture is not changed unless you also tick <strong>Also merge look-alike GIF
+          frames</strong>. GIFs already in the library are left alone. A GIF written in the last
+          two minutes may still be downloading and waits for the next run, and so do new GIFs
+          when the program is not found. Downloading a GIF again that was optimized before is
+          recognised as the same one. A GIF of the library that gif_optimizer made smaller on
+          its own keeps its tags, faces and fingerprint the next time its folder is ingested.
         </p>
         <div class="placeholder-video">Local Ingest Demo Video</div>
 

@@ -1285,6 +1285,7 @@ type updateConfigRequest struct {
 	// the engine default.
 	TextModel                 *string `json:"textModel"`
 	TextMMProj                *string `json:"textMmproj"`
+	GIFOptimizerPath          *string `json:"gifOptimizerPath"`
 	TextParallel              int     `json:"textParallel"`
 	TextBatch                 int     `json:"textBatch"`
 	TextMaxImageTokens        int     `json:"textMaxImageTokens"`
@@ -1439,6 +1440,9 @@ func configHandler(deps *Dependencies) http.HandlerFunc {
 			}
 			if req.TextMMProj != nil {
 				newCfg.TextMMProj = strings.TrimSpace(*req.TextMMProj)
+			}
+			if req.GIFOptimizerPath != nil {
+				newCfg.GIFOptimizerPath = strings.TrimSpace(*req.GIFOptimizerPath)
 			}
 			// Positive values overwrite; zero / negative (a misshaped or partial
 			// payload) leave the stored value alone.
