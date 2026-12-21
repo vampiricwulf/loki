@@ -38,6 +38,8 @@ See **[FORK_CHANGES.md](FORK_CHANGES.md)** for the full guide: commit hashes, wh
 | Autoplay skips censored versions | Censored versions behind a picture that is not censored are not played, unless a setting says to |
 | Autoplay loads the next file ahead | The file autoplay shows next is loaded while the one before is still on screen, so a picture or GIF is there the moment it is shown, with a setting to turn that off |
 | Autoplay keeps the next video ready | The video autoplay shows next waits, loaded and unseen, in the player that will show it, so it has its first picture and its size the moment its turn comes |
+| An optimized GIF keeps its results | A library GIF that gif_optimizer made smaller keeps its tags, faces and fingerprint, and is hard-linked to its copies again |
+| New GIFs optimized before they are hashed | Ingest can run gif_optimizer on new GIFs first, so the hash they get is the one they keep, and the same GIF downloaded again is recognized |
 | Tests leave your own logs alone | Running the server's tests no longer adds entries to the developer's own query log and workflow runs |
 
 ![Run a Workflow panel on the Home page](docs/fork/home-run-workflow.png)

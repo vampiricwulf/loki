@@ -37,6 +37,8 @@ The version in `package.json` is the same as upstream's (2.41.0), and the fork d
 | 27 | [Autoplay skips censored versions](#27-autoplay-skips-censored-versions) | viewer | `4e69193` (needs 25 and 26) | small |
 | 28 | [Autoplay loads the next file ahead](#28-autoplay-loads-the-next-file-ahead) | viewer | `5142824` (needs 27) | small |
 | 29 | [Autoplay keeps the next video ready](#29-autoplay-keeps-the-next-video-ready) | viewer | `900e4a6` (needs 12, 23 and 28) | small |
+| 30 | [An optimized GIF keeps its results](#30-an-optimized-gif-keeps-its-results) | server | `e9ec59e` (needs 21) | small |
+| 31 | [New GIFs optimized before they are hashed](#31-new-gifs-optimized-before-they-are-hashed) | server | `5340d61` (needs 30) | medium |
 
 Each commit makes one change. The history is a straight line on top of upstream `master`:
 
@@ -142,6 +144,8 @@ gitGraph
   commit id: "4e69193 autoplay: skip censored"
   commit id: "5142824 autoplay: next file loaded ahead"
   commit id: "900e4a6 autoplay: next video kept ready"
+  commit id: "e9ec59e contents: optimized GIFs"
+  commit id: "5340d61 ingest: optimize new GIFs"
 ```
 
 ### Taking everything
@@ -149,7 +153,7 @@ gitGraph
 ```bash
 git remote add wulf https://github.com/vampiricwulf/loki.git
 git fetch wulf
-git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5 bccdf57 222b9af 2f354b2 8a75c0c 455c239 0fd2195 4da2dce aacd623 d035654 de1d35e cb48fa0 f6c2ffd 4293b75 554bf23 98c146e d6004d0 7eefe8e bc2338d 458e465 ffc4869 dfcef00 0b06216 028f097 09d7b00 ac794d9 673e015 4e69193 5142824 900e4a6
+git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5 bccdf57 222b9af 2f354b2 8a75c0c 455c239 0fd2195 4da2dce aacd623 d035654 de1d35e cb48fa0 f6c2ffd 4293b75 554bf23 98c146e d6004d0 7eefe8e bc2338d 458e465 ffc4869 dfcef00 0b06216 028f097 09d7b00 ac794d9 673e015 4e69193 5142824 900e4a6 e9ec59e 5340d61
 ```
 
 The result is the same as this fork's `master`, apart from this guide and the README.
@@ -895,3 +899,33 @@ Measured in the packaged desktop app on a scratch profile, on generated files: t
 - Telling a waiting player its place every ten seconds, to keep the browser from putting it to sleep, changed none of this after 45 seconds, and was left out.
 
 Not run: the web viewer, a group of look-alikes with a video in it, a video that has to be converted, and files on a slow disk or a network share. The picture check and the 45 second wait were run on a build that still had the ten-second touch, which never came due in the first and was held back by the page script in the second. Leaving out the time asked of the video before, and `preload`, were added after these runs and are covered by the tests only.
+
+## 30. An optimized GIF keeps its results
+
+Commit `e9ec59e`, which needs feature 21.
+
+gif_optimizer is a separate program that writes a GIF again with fewer bytes and the same picture. Run over a folder of the library, it made each GIF it replaced look changed: its tags, faces and fingerprint counted as out of date, and the names of a hard-linked file became files of their own.
+- **What counts as optimized** (`tasks/optimized_gif.go`): the file has the program's mark right after the header and the color table, the modified time the library saw, and fewer bytes than it had. Anything else is a changed file, as before.
+- **What happens to it:** the next Ingest of its folder, or the Hash step when it looks at the file, gives it the content number and hash of its new bytes and keeps everything else, with or without "Redo results for files that changed". With "Link identical files" the names are linked again.
+- **`content_original`**, a new table, remembers the size and hashes an optimized content had before, by its bytes and not by its number. It is removed with its content. No other table changes.
+
+Tests: `optimized_gif_test.go` and `content_original_test.go`, the first of them in both database layouts for the results and the links.
+
+## 31. New GIFs optimized before they are hashed
+
+Commit `5340d61`, which needs feature 30.
+
+Ingest has an option, **Optimize new GIFs**, that runs gif_optimizer on GIFs the library doesn't have, between the scan and the hashing, so the first hash a GIF gets is the one it keeps. It is off by default and not ticked in the Library Refresh example, since the program is not part of the server.
+- **Which GIFs:** only new ones in a local folder. One with the bytes of a GIF in the library is linked or recorded as a copy, as before. One with the bytes a library GIF had before it was optimized (feature 30) becomes a copy of that GIF. A file with more than one name, or with a name that is not valid text, is added as it is. Of several with the same bytes one is optimized and the others get its bytes.
+- **Left for the next run:** a GIF written in the last two minutes, which may still be downloading and would lose its last frame to a repair, and every new GIF when the program is not found or too old. In the library they would never be optimized. The log says how many.
+- **A GIF the program can't do** is added as it is, and the job goes on.
+- **Also merge look-alike GIF frames** passes `--lossy`. Without it the picture is the same pixel for pixel.
+- **The program** (`tasks/optimize_gifs.go`) is version 0.3.0 or later, found through GIF optimizer on the Config page (`gifOptimizerPath`, `LOWKEY_GIF_OPTIMIZER`) or on the PATH. It gets the files on stdin and answers with a line of JSON for each.
+
+Tests: `ingest_gifs_test.go`, with a stand-in for the program.
+
+Run with the real program on a throwaway server, on generated GIFs: a new one, a copy of it in the same run, the same one downloaded again later, one cut off at two thirds, a hard-linked pair, a web page named `.gif`, a job cancelled at once and one cancelled after two of six GIFs were done, each followed by another run, and GIFs of the library optimized by the program on its own. After each run every file had the hash and size the library recorded, except the two of the cancelled run, which were not hashed yet. A cancelled Ingest leaves what it added like that, as it did before.
+
+A GIF over 3 MB downloaded a second time and a name in Japanese were run as well. Changes made after those runs are covered by the tests only: names that are not valid text are not given to the program, and what was optimized when a job stops is recorded.
+
+Not run: `--lossy` with the real program, Linux and macOS.
