@@ -6,7 +6,8 @@ import { autoPlayGroup } from 'renderer/autoplay-group';
 import { useDetailPeek } from 'renderer/detail-peek';
 
 // A video or animated GIF this many times as long as the set time, or longer,
-// goes by the time alone: its loops would hold autoplay for minutes.
+// is played through once: all its loops would hold autoplay for minutes, and
+// the time alone would cut it off near its start.
 export const LOOPS_SKIPPED_AT = 10;
 
 // A picture's look-alikes are played like the frames of a file that loops:
@@ -43,20 +44,20 @@ type Shown = {
  * null while it waits for something other than the clock: more loops, or a
  * still picture with only loops set.
  *
- * With both set, a file that loops needs both. A file that reports no loops
- * goes by the time.
+ * With both set, a file that loops needs both, or one loop when it is long
+ * (LOOPS_SKIPPED_AT). A file that reports no loops goes by the time.
  */
 export function autoPlayWait(rule: AutoPlayRule, shown: Shown): number | null {
   const time = typeof rule.time === 'number' && rule.time > 0 ? rule.time : 0;
   const loops =
     typeof rule.loops === 'number' && rule.loops > 0 ? rule.loops : 0;
+  const waitsForLoops = loops > 0 && shown.loopLengths.length > 0;
   // A length of 0 is one not known yet, which waits like a short one.
-  const waitsForLoops =
-    loops > 0 &&
-    shown.loopLengths.some(
-      (length) => !time || length < time * LOOPS_SKIPPED_AT
-    );
-  if (waitsForLoops ? shown.loopCount < loops : !time) return null;
+  const repeats = shown.loopLengths.some(
+    (length) => !time || length < time * LOOPS_SKIPPED_AT
+  );
+  const needed = repeats ? loops : 1;
+  if (waitsForLoops ? shown.loopCount < needed : !time) return null;
   return Math.max(0, time * 1000 - shown.elapsedMs);
 }
 

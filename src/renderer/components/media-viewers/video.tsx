@@ -226,7 +226,7 @@ export function Video({
     }
   }, [timeStamp, eventId, settable]);
 
-  // Autoplay waits for this video's loops, unless it is long, and only while
+  // Autoplay waits for this video's loops, for one if it is long, and only while
   // it can play: one shown as a picture instead never reports a loop. The
   // length is read on every render because the element can mount after this
   // component does, and a converted copy or a stream reports it later.

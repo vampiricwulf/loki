@@ -8,9 +8,9 @@ import {
 } from '../renderer/on-screen';
 
 // Autoplay moves to the next file. With both a time and a number of loops set,
-// a video or animated GIF needs both; only one at least ten times as long as
-// the time goes by the time alone. A file that reports no loops goes by the
-// time, or autoplay would stop on it for good.
+// a video or animated GIF needs both; one at least ten times as long as the
+// time is played through once instead of all its loops. A file that reports no
+// loops goes by the time, or autoplay would stop on it for good.
 //
 // A picture with look-alikes folded behind it plays them like frames, one a
 // second, and a pass through them all is a loop.
@@ -193,15 +193,20 @@ describe('with a time and a number of loops', () => {
     expect(moves()).toBe(1);
   });
 
-  it('skips the loops of a video ten times as long as the time', () => {
-    start(both, { length: 50 });
-    pass(5.1);
+  it('plays a video ten times as long as the time to its end, once', () => {
+    const item = start(both, { length: 50 });
+    pass(49.9);
+    expect(moves()).toBe(0);
+    item.loops(1);
+    pass(0.1);
     expect(moves()).toBe(1);
   });
 
   it('keeps the loops of a video just under ten times as long', () => {
     const item = start(both, { length: 49 });
     pass(60);
+    item.loops(1);
+    pass(0.1);
     expect(moves()).toBe(0);
     item.loops(2);
     pass(0.1);
@@ -211,6 +216,8 @@ describe('with a time and a number of loops', () => {
   it('waits for a video whose length is not known yet', () => {
     const item = start(both, {});
     pass(60);
+    item.loops(1);
+    pass(0.1);
     expect(moves()).toBe(0);
     item.viewer({ length: 50 });
     pass(0.1);
@@ -373,17 +380,17 @@ describe('a picture with look-alikes behind it', () => {
     expect(moves()).toBe(1);
   });
 
-  it('goes by the time alone when there are ten times as many as its seconds', () => {
-    start({ autoPlayTime: 2, autoPlayVideoLoops: 1 }, null, 'p0', many(20));
-    pass(1.9);
-    expect(did()).toEqual(['p1']);
+  it('goes through them once when there are ten times as many as its seconds', () => {
+    start({ autoPlayTime: 2, autoPlayVideoLoops: 2 }, null, 'p0', many(20));
+    pass(19.9);
+    expect(did()).toEqual(many(20).slice(1));
     pass(0.2);
-    expect(did()).toEqual(['p1', 'p0', 'next']);
+    expect(did().slice(-2)).toEqual(['p0', 'next']);
   });
 
-  it('keeps the pass when there are just under ten times as many', () => {
-    start({ autoPlayTime: 2, autoPlayVideoLoops: 1 }, null, 'p0', many(19));
-    pass(18.9);
+  it('keeps the passes when there are just under ten times as many', () => {
+    start({ autoPlayTime: 2, autoPlayVideoLoops: 2 }, null, 'p0', many(19));
+    pass(37.9);
     expect(moves()).toBe(0);
     pass(0.2);
     expect(moves()).toBe(1);
