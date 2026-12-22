@@ -239,7 +239,6 @@ export function Video({
     video.addEventListener('durationchange', read);
     return () => video.removeEventListener('durationchange', read);
   });
-  useLoopSource(settable && !error, fileLength);
 
   // if playing is true, play the video, if its false, pause the video
   useEffect(() => {
@@ -514,6 +513,8 @@ export function Video({
 
   // Check if stream is already cached on mount (no generation triggered).
   const hlsActive = useHLS && !hlsFailed && hlsUrl && !cache;
+  // A stream that is not made yet has no player that could loop.
+  useLoopSource(settable && !error && (!hlsActive || hlsReady), fileLength);
   useEffect(() => {
     if (!hlsActive || hlsGenerating || hlsReady) return;
 
@@ -846,7 +847,7 @@ export function Video({
           autoPlay={!standby}
           // Without autoplay a browser may read no further than the header.
           preload={standby ? 'auto' : undefined}
-          loop={!hlsActive}
+          loop
         >
           {settable && availableSubtitle && (
             <track
