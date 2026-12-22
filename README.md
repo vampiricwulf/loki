@@ -30,7 +30,7 @@ See **[FORK_CHANGES.md](FORK_CHANGES.md)** for the full guide: commit hashes, wh
 | Thumbnail cleanup with the viewer open | It no longer fails, and with it Library Refresh, because the viewer has a file of its browser engine locked |
 | Hard links for identical files | A **Hard Link Duplicates** job stores identical files once and keeps every file and library item |
 | One content, many files | The library knows which files hold the same bytes. Tags, faces and fingerprints are worked out once for each contents, a moved or renamed file keeps its entry, and Ingest can hard-link a new copy, or a file that another program wrote again, to the file the library already has. Library Refresh does all of it |
-| Autoplay needs the loops and the time | With both a time and a number of loops set, a video or animated GIF plays its loops and stays at least the time, instead of leaving at whichever comes first. One at least ten times as long as the time goes by the time alone |
+| Autoplay needs the loops and the time | With both a time and a number of loops set, a video or animated GIF plays its loops and stays at least the time, instead of leaving at whichever comes first. One at least ten times as long as the time is played through once |
 | Loops of a short video are counted once | A video under two seconds no longer counts a loop on every time update |
 | GIF loops in the web viewer | The web viewer reads a GIF's duration from the server as seconds, so its loops are timed instead of one being reported on every check |
 | Autoplay plays the look-alikes behind a picture | A picture that stands for its look-alikes in the list shows each of them for a second, and a pass through them all counts as one loop |

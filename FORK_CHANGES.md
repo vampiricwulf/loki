@@ -39,6 +39,7 @@ The version in `package.json` is the same as upstream's (2.41.0), and the fork d
 | 29 | [Autoplay keeps the next video ready](#29-autoplay-keeps-the-next-video-ready) | viewer | `900e4a6` (needs 12, 23 and 28) | small |
 | 30 | [An optimized GIF keeps its results](#30-an-optimized-gif-keeps-its-results) | server | `e9ec59e` (needs 21) | small |
 | 31 | [New GIFs optimized before they are hashed](#31-new-gifs-optimized-before-they-are-hashed) | server | `5340d61` (needs 30) | medium |
+| 32 | [Autoplay plays a long video once](#32-autoplay-plays-a-long-video-once) | viewer | `8d753bc` `0e98246` (needs 29) | small |
 
 Each commit makes one change. The history is a straight line on top of upstream `master`:
 
@@ -146,6 +147,8 @@ gitGraph
   commit id: "900e4a6 autoplay: next video kept ready"
   commit id: "e9ec59e contents: optimized GIFs"
   commit id: "5340d61 ingest: optimize new GIFs"
+  commit id: "8d753bc web viewer: streams loop"
+  commit id: "0e98246 autoplay: long videos once"
 ```
 
 ### Taking everything
@@ -153,7 +156,7 @@ gitGraph
 ```bash
 git remote add wulf https://github.com/vampiricwulf/loki.git
 git fetch wulf
-git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5 bccdf57 222b9af 2f354b2 8a75c0c 455c239 0fd2195 4da2dce aacd623 d035654 de1d35e cb48fa0 f6c2ffd 4293b75 554bf23 98c146e d6004d0 7eefe8e bc2338d 458e465 ffc4869 dfcef00 0b06216 028f097 09d7b00 ac794d9 673e015 4e69193 5142824 900e4a6 e9ec59e 5340d61
+git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5 bccdf57 222b9af 2f354b2 8a75c0c 455c239 0fd2195 4da2dce aacd623 d035654 de1d35e cb48fa0 f6c2ffd 4293b75 554bf23 98c146e d6004d0 7eefe8e bc2338d 458e465 ffc4869 dfcef00 0b06216 028f097 09d7b00 ac794d9 673e015 4e69193 5142824 900e4a6 e9ec59e 5340d61 8d753bc 0e98246
 ```
 
 The result is the same as this fork's `master`, apart from this guide and the README.
@@ -763,7 +766,7 @@ Commit `0b06216`, on its own.
 Autoplay has two settings, a time in seconds and a number of video loops. Each ran by itself, so with both set a file was left as soon as either was reached: a short clip after its loops, a long one when the time was up. The timer also kept its own beat and did not start again when the file changed.
 
 With both set, a video or animated GIF is now left when it has played its loops and has also been on screen for the time. Both are counted from when the file came on screen. If the time ends after the loops, the file is left then, in the middle of a loop.
-- **A long video goes by the time alone.** One at least ten times as long as the set time (`LOOPS_SKIPPED_AT` in `autoplay-controller.tsx`) would hold autoplay for minutes.
+- **A long video goes by the time alone.** One at least ten times as long as the set time (`LOOPS_SKIPPED_AT` in `autoplay-controller.tsx`) would hold autoplay for minutes. Feature 32 changes this: it is played through once.
 - **A file that reports no loops goes by the time alone**: a still picture, a sound file, a GIF of one frame or whose frames can't be read, and a video that could not be played and is shown as a picture. Waiting for their loops would stop autoplay for good.
 - **With only one of the two set, nothing changes**, except that the time starts again with each file.
 - A paused video plays no loops, so autoplay stays on it until it plays again, unless it is long enough to go by the time.
@@ -799,7 +802,7 @@ Commit `ac794d9`, which needs features 10 and 22.
 
 With look-alikes listed as one item (feature 10), autoplay went from item to item and never showed the files behind one. It now plays them where the item is, like the frames of a file that loops: each stays one second (`GROUP_FRAME_SECONDS` in `autoplay-controller.tsx`), in the order of the side bar, and a pass through them all is one loop. The rule of feature 22 then holds as it is, with the number of files as the length in seconds:
 - With a time and a number of loops, the item is left when its files have been passed that many times and the time is up. If the time ends later, they keep going round until then.
-- An item with at least ten times as many files as the time has seconds goes by the time alone.
+- An item with at least ten times as many files as the time has seconds goes by the time alone. With feature 32 its files are gone through once.
 - With only loops set, a still picture with look-alikes is left after its passes. One without any still stays, as before.
 - With only a time set, the files are shown for as long as the time.
 
@@ -929,3 +932,19 @@ Run with the real program on a throwaway server, on generated GIFs: a new one, a
 A GIF over 3 MB downloaded a second time and a name in Japanese were run as well. Changes made after those runs are covered by the tests only: names that are not valid text are not given to the program, and what was optimized when a job stops is recorded.
 
 Not run: `--lossy` with the real program, Linux and macOS.
+
+## 32. Autoplay plays a long video once
+
+Commits `8d753bc` and `0e98246`, which need feature 29.
+
+With both a time and a number of loops set, feature 22 left a video at least ten times as long as the time when the time was up. With a time of 5 seconds that cut off every video of 50 seconds or more after 5 seconds.
+
+**`0e98246`: only the repeats are skipped.** Such a video is now played through to its end once and then left (`autoPlayWait` in `autoplay-controller.tsx`). The same goes for a long animated GIF, and for a picture with that many look-alikes behind it (feature 25), whose files are all shown once. Shorter ones still play all their loops. With only a time set, a video is still left when the time is up, however long it is.
+
+**`8d753bc`: streams in the web viewer.** A long video now has to report its end, or autoplay would stay on it. A video played as a stream (HLS) did not start over at its end, so none of its loops were counted, and a short one already held autoplay for good. It now loops like any other video. One whose stream is not made yet, where the viewer shows a button in place of the video, is no longer waited for and goes by the time.
+
+Tests: `autoplay.test.tsx` for the rule and `video-stream.test.tsx` for the streams.
+
+Run in the packaged desktop app on a scratch profile, on generated videos, with a time of 1 second and 2 loops. A 2.5-second video stayed 5.2 to 5.3 seconds, two loops. Three 12-second ones stayed 11.9 to 12.0 seconds and were played to their end: a plain MP4, a fragmented MP4 whose header does not state its length, and a WebM recorded live, whose length the browser doesn't know until near its end.
+
+Streams of 3 and 12 seconds were played with hls.js in Edge, on a page of their own and set to loop: both started over and each loop was counted by the rule in `video-loop.ts`. Not run: autoplay over streams in the web viewer itself, and long GIFs and large groups outside the tests.
