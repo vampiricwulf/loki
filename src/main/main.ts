@@ -128,34 +128,6 @@ const markLaunch = (name: string, data?: Record<string, unknown>) =>
   mark(name, data);
 startLoopLagSampler();
 
-// Imported on use, not at module load. electron-updater drags in ~580KB of
-// dependencies (js-yaml, semver, fs-extra, builder-util-runtime, sax,
-// electron-log) — about a third of the main bundle — and every byte of it was
-// being parsed before the app could create a window, for a check that
-// deliberately doesn't run until 1.5s after first paint. Nothing on the path to
-// showing the user their file needs any of it.
-async function checkForUpdatesInBackground() {
-  try {
-    const [{ autoUpdater }, { default: log }] = await Promise.all([
-      import('electron-updater'),
-      import('electron-log'),
-    ]);
-    log.transports.file.level = 'info';
-    autoUpdater.logger = log;
-    // checkForUpdatesAndNotify rejects when the release has no update manifest
-    // (e.g. a 404 on latest.yml for a build published without one). Swallow it:
-    // a failed update check is non-fatal and shouldn't pollute the error log.
-    await autoUpdater.checkForUpdatesAndNotify();
-  } catch (err) {
-    logEvent({
-      level: 'warn',
-      scope: 'main:autoUpdater',
-      message: 'update check failed',
-      error: err,
-    });
-  }
-}
-
 // The FIRST window. Windows opened later (a second launch, macOS open-file)
 // are tracked only by the OS; window-scoped IPC must resolve the sender's
 // window, never assume this one.
@@ -1008,14 +980,13 @@ const createWindow = async (options?: { launchFile?: string }) => {
     } else {
       win.show();
     }
-    // Defer auto updates until after first paint (once per process)
+    // Defer the media server ("Start media server with the viewer") until
+    // after first paint (once per process): its boot opens the shared SQLite
+    // library, so let the viewer's own load-db get there first.
+    //
+    // No update check here: the releases are upstream's, and installing one
+    // would replace this fork's build.
     if (primary) {
-      setTimeout(() => {
-        checkForUpdatesInBackground();
-      }, 1500);
-      // Same for the media server ("Start media server with the viewer"):
-      // its boot opens the shared SQLite library, so let the viewer's own
-      // load-db get there first.
       setTimeout(() => {
         autoStartServer(store);
       }, 4000);
