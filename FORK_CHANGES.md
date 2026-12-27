@@ -162,7 +162,11 @@ git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36
 
 `162fab9` stops with a conflict in the imports of `media-server/cmd/embed/main.go`, because `upstream/master` now imports `encoding/json` where it adds `errors`. Keep both lines; nothing else conflicts.
 
-The result is the same as this fork's `master`, apart from this guide and the README.
+The result is the same as this fork's `master`, apart from this guide, the README and the commit below.
+
+### Not for upstream
+
+`5fba6ae` removes the viewer's update check at start (`checkForUpdatesInBackground` in `src/main/main.ts`). It asks for upstream's releases, and installing one replaced the fork's build. The "Check for updates" button stays: it only shows the newest version. The commit is left out of the list above.
 
 ### Taking one feature
 
