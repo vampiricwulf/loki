@@ -2,7 +2,7 @@
 
 This fork carries a handful of changes on top of [SteveCastle/loki](https://github.com/SteveCastle/loki) `master`. Each feature below can be taken on its own. Every group was cherry-picked onto upstream `master` by itself and checked to apply cleanly, build (`go build ./...`) and pass the Go tests for `tasks`, `media` and the server package.
 
-The version in `package.json` is the same as upstream's (2.41.0), and the fork doesn't publish releases.
+The version in `package.json` is the same as upstream's (2.42.0), and the fork doesn't publish releases.
 
 ## At a glance
 
@@ -24,7 +24,7 @@ The version in `package.json` is the same as upstream's (2.41.0), and the fork d
 | 14 | [Tag thumbnails don't wait for tag counts](#14-tag-thumbnails-dont-wait-for-tag-counts) | viewer | `b1c687a` | small |
 | 15 | [Writes take turns](#15-writes-take-turns) | server | `820fceb` | small |
 | 16 | [Searches from memory](#16-searches-from-memory) | server, viewer | `194aec8` `1b4cfd1` `d734ead` (needs 5, 7 and `4dde266` `f0a0d61` from 13) | medium |
-| 17 | [A compact library](#17-a-compact-library) | server, viewer | `ea22c90` `ec11cd0` `db4c5b2` `f984d59` `36161f3` `6a09ef1` `43c4915` `7e91df0` `5177d3c` `ef601e2` `30698f5` `84d26e4` (needs 5, 7, 8, 10, 11, 13, 14, 15, 16) | large |
+| 17 | [A compact library](#17-a-compact-library) | server, viewer | `ea22c90` `ec11cd0` `db4c5b2` `f984d59` `36161f3` `6a09ef1` `43c4915` `7e91df0` `5177d3c` `ef601e2` `30698f5` `84d26e4` `9632b0c` (needs 5, 7, 8, 10, 11, 13, 14, 15, 16) | large |
 | 18 | [Shorter job records](#18-shorter-job-records) | server | `301f4ff` (needs `90a2009` from 8) | small |
 | 19 | [Thumbnail cleanup with the viewer open](#19-thumbnail-cleanup-with-the-viewer-open) | server | `431bc58` | small |
 | 20 | [Hard links for identical files](#20-hard-links-for-identical-files) | server | `b40854a` `1c537e0` `39acbca` (the last needs `17b9e30` from 6) | medium |
@@ -149,6 +149,7 @@ gitGraph
   commit id: "5340d61 ingest: optimize new GIFs"
   commit id: "8d753bc web viewer: streams loop"
   commit id: "0e98246 autoplay: long videos once"
+  commit id: "9632b0c analysis reads half precision"
 ```
 
 ### Taking everything
@@ -156,8 +157,10 @@ gitGraph
 ```bash
 git remote add wulf https://github.com/vampiricwulf/loki.git
 git fetch wulf
-git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5 bccdf57 222b9af 2f354b2 8a75c0c 455c239 0fd2195 4da2dce aacd623 d035654 de1d35e cb48fa0 f6c2ffd 4293b75 554bf23 98c146e d6004d0 7eefe8e bc2338d 458e465 ffc4869 dfcef00 0b06216 028f097 09d7b00 ac794d9 673e015 4e69193 5142824 900e4a6 e9ec59e 5340d61 8d753bc 0e98246
+git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5 bccdf57 222b9af 2f354b2 8a75c0c 455c239 0fd2195 4da2dce aacd623 d035654 de1d35e cb48fa0 f6c2ffd 4293b75 554bf23 98c146e d6004d0 7eefe8e bc2338d 458e465 ffc4869 dfcef00 0b06216 028f097 09d7b00 ac794d9 673e015 4e69193 5142824 900e4a6 e9ec59e 5340d61 8d753bc 0e98246 9632b0c
 ```
+
+`162fab9` stops with a conflict in the imports of `media-server/cmd/embed/main.go`, because `upstream/master` now imports `encoding/json` where it adds `errors`. Keep both lines; nothing else conflicts.
 
 The result is the same as this fork's `master`, apart from this guide and the README.
 
@@ -211,6 +214,8 @@ A file that can't be decoded used to fail Auto Tag, Embed and Faces on every run
 - The item ops, and Fix Faces, treat `SKIP` as "no result", the same way they treat an ffmpeg run that produces no frame.
 
 A missing ffmpeg, a timeout or a cancellation still fail, and callers that process a single file still get the real error. Without feature 3, `.m4v` and `.avif` files would fail to decode, and this change would then skip them permanently.
+
+On `upstream/master` it conflicts in the imports of `cmd/embed/main.go`: keep both `encoding/json` and `errors`.
 
 | | A truncated `broken.jpg` in a run |
 |---|---|
@@ -576,7 +581,7 @@ Reading that library at the start took about 4 seconds. Tagging file by file too
 
 ## 17. A compact library
 
-Commits `ea22c90` `ec11cd0` `db4c5b2` `f984d59` `36161f3` `6a09ef1` `43c4915` `7e91df0` `5177d3c` `ef601e2` `30698f5` `84d26e4`. Take them together, after features 5, 7, 8, 10, 11, 13, 14, 15 and 16. Nothing changes for a library until someone converts it.
+Commits `ea22c90` `ec11cd0` `db4c5b2` `f984d59` `36161f3` `6a09ef1` `43c4915` `7e91df0` `5177d3c` `ef601e2` `30698f5` `84d26e4` `9632b0c`. Take them together, after features 5, 7, 8, 10, 11, 13, 14, 15 and 16. Nothing changes for a library until someone converts it.
 
 Every row of `media_tag_by_category` holds the file's full path, the tag and the category as text, and each index holds them again. In a compact library files and tags are numbers:
 
@@ -590,7 +595,7 @@ Every row of `media_tag_by_category` holds the file's full path, the tag and the
 `user_version` is 1 in such a library, and 0 in all others.
 
 - **Both programs keep one set of queries.** The view answers the old ones. Searches and counts are turned into queries on the numbers by the pairs in `media/compact-sql.json`, which the server (`media.SearchSQL`) and the viewer (`searchSQL`) share. `media_query_compact_test.go` runs 1,500 random searches on an ordinary library, through the view and with the numbers, and the rows have to be the same.
-- **Fingerprints** are stored with 16-bit instead of 32-bit numbers. Reading them is the same for the rest of the code, and an export has full precision again.
+- **Fingerprints** are stored with 16-bit instead of 32-bit numbers. Reading them is the same for the rest of the code, and an export has full precision again. Upstream's Semantic Explorer and Axis Analysis read the stored bytes themselves in two places, which `9632b0c` changes to accept both sizes. Without it, a comparison with the whole of a compact library finds no usable items.
 - **Converting** is on the server's `/compact` page, linked from Config. It writes a new file beside the library, compares every row of the two, checks the indexes, and only then renames them. The old library is kept as `.before-compact`, and the page can go back to it or delete it.
 - **Converting back** (`30698f5`) gives a compact library the original tables again, with everything added since, for programs that only know those. It works the same way: a new file, compared row by row, and the compact library is kept beside it. Going back is something else: it returns to the old file, without later changes. Fingerprints stay rounded to 16 bits, but are stored as 32-bit numbers again.
 - **The library is closed for that**, so it isn't a job: the job queue is kept in the library. Other requests get a 503 until it is open again. It is refused while a job runs, and stops without changing anything when another program has the library open, when something was saved in it at the last moment, or when a comparison fails.
