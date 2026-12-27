@@ -56,7 +56,7 @@ func (s *semanticExplorer) libraryMean(ctx context.Context, m tasks.EmbedModel) 
 		if err := rows.Scan(&b); err != nil {
 			return nil, 0, err
 		}
-		if v, err := embedvec.Decode(b); err == nil && validSemanticVector(v, m.Dim) {
+		if v, err := embedvec.DecodeDim(b, m.Dim); err == nil && validSemanticVector(v, m.Dim) {
 			vs = append(vs, embedvec.Normalize(v))
 		}
 	}

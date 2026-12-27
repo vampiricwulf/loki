@@ -157,7 +157,7 @@ func (s *semanticExplorer) axisAnalysis(w http.ResponseWriter, r *http.Request) 
 			if err := rows.Scan(&p, &b); err != nil {
 				return err
 			}
-			if v, err := embedvec.Decode(b); err == nil {
+			if v, err := embedvec.DecodeDim(b, m.Dim); err == nil {
 				visit(p, v)
 			}
 		}
