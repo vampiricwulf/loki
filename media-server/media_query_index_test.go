@@ -288,7 +288,7 @@ func queryForTheViewersLibrary(t *testing.T, compact bool) {
 	}
 	startLibraryIndex(db)
 	waitForIndex(t, db)
-	if code, body := ask(file, "tag", "sky"); code != 200 || body != `[{"path":"/a.jpg","mtimeMs":1,"tagLabel":"sky","timeStamp":0}]` {
+	if code, body := ask(file, "tag", "sky"); code != 200 || body != `[{"path":"/a.jpg","modifiedMs":1,"mtimeMs":1,"tagLabel":"sky","timeStamp":0}]` {
 		t.Errorf("own library: %d %s", code, body)
 	}
 	if code, _ := ask(file, "description", "x"); code != 409 {

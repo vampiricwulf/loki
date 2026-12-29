@@ -245,13 +245,8 @@ func suggestedTagsResult() sharedResult {
 			if err := rows.Close(); err != nil {
 				return err
 			}
-			if !lacked {
-				if err := removeSuggestedTagsForFile(db, to); err != nil {
-					return err
-				}
-			}
 			// Counts the entry on the home page if these are its first tags.
-			return insertTagsForFile(db, to, tags)
+			return writeTagsForFile(db, to, tags, !lacked)
 		},
 	}
 }

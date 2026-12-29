@@ -1355,7 +1355,7 @@ func sayReadThrough(id *identifier, say func(format string, a ...any)) {
 // they were looked for. What a person wrote stays, and so do the faces of an
 // entry where somebody named one: a new scan would replace them all.
 func clearDerived(db *sql.DB, path string) error {
-	if err := removeSuggestedTagsForFile(db, path); err != nil {
+	if err := writeTagsForFile(db, path, nil, true); err != nil {
 		return err
 	}
 	if _, err := db.Exec(`DELETE FROM media_embedding WHERE media_path = ?`, path); err != nil {

@@ -116,7 +116,9 @@ func ingestBackendTaskWithOptions(j *jobqueue.Job, q *jobqueue.Queue, _ *sync.Mu
 	for i, f := range newFiles {
 		select {
 		case <-ctx.Done():
-			_, _ = batch.Flush()
+			if _, err := batch.Flush(); err != nil {
+				insertedFiles = insertedFiles[:len(insertedFiles)-len(batch.rows)]
+			}
 			if len(insertedFiles) > 0 {
 				_ = q.RegisterOutputFiles(j.ID, insertedFiles)
 			}

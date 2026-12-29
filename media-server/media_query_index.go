@@ -341,7 +341,7 @@ func (q *indexQuery) rows(set *tagindex.Set, label string, left bool) []indexRow
 // item is the row as the library list sends it, see mtimeMsSQL.
 func (r indexRow) item() mediaItemJSON {
 	f := r.file
-	it := mediaItemJSON{Path: f.Path, MtimeMs: f.Mtime}
+	it := mediaItemJSON{Path: f.Path, ModifiedMs: f.Mtime, MtimeMs: f.Mtime}
 	if f.HasElo() {
 		it.Elo = &f.Elo
 	}

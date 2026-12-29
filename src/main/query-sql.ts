@@ -19,11 +19,11 @@ const BASE_COLUMNS = 'media.path, media.elo, media.height, media.width';
 
 // Tag columns are NULL for category-driven / no-tag queries (a category spans
 // many tags, so there's no single per-tag weight/timestamp to surface).
-// battles rides at the end (battle-mode pairing needs per-item match counts);
+// battles and file modification time ride at the end (battle-mode pairing needs per-item match counts);
 // every consumer of these column lists joins `media`.
 const NULL_TAG_COLS =
   'NULL AS weight, NULL AS tag_label, NULL AS time_stamp, ' +
-  'COALESCE(media.mtime, 0) AS created_at, media.battles AS battles';
+  'COALESCE(media.mtime, 0) AS created_at, media.battles AS battles, COALESCE(media.mtime, 0) AS modified_ms';
 
 // The expression every media-item query emits into the created_at slot, which
 // becomes the item's mtimeMs (the date sort key): the file's recorded
@@ -45,7 +45,7 @@ const DRIVEN_TAG_COLUMNS =
   'mtcw.media_path AS path, media.elo AS elo, media.height AS height, ' +
   'media.width AS width, mtcw.weight AS weight, mtcw.tag_label AS tag_label, ' +
   `mtcw.time_stamp AS time_stamp, ${mtimeMsSQL('media', 'mtcw.created_at')} AS created_at, ` +
-  'media.battles AS battles';
+  'media.battles AS battles, COALESCE(media.mtime, 0) AS modified_ms';
 
 function clauseFor(p: Predicate, params: string[]): string {
   const like = `%${p.value}%`;
@@ -178,7 +178,7 @@ function mediaScan(
     select =
       `SELECT ${BASE_COLUMNS}, mtcw.weight AS weight, mtcw.tag_label AS tag_label, ` +
       `mtcw.time_stamp AS time_stamp, ${mtimeMsSQL('media', 'mtcw.created_at')} AS created_at, ` +
-      `media.battles AS battles ` +
+      `media.battles AS battles, COALESCE(media.mtime, 0) AS modified_ms ` +
       `FROM media LEFT JOIN media_tag_by_category mtcw ` +
       `ON mtcw.media_path = media.path AND mtcw.tag_label = ?`;
     params.push(primaryTag); // JOIN param comes first in the SQL

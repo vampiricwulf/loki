@@ -37,22 +37,14 @@ func hasSuggestedTags(db *sql.DB, filePath string) (bool, error) {
 	return true, nil
 }
 
-// removeSuggestedTagsForFile removes only the ONNX-suggested tags for a file,
-// leaving user-applied tags in other categories intact. Used by the autotag
-// op's --overwrite path (e.g. re-tagging under a different tagger model).
-func removeSuggestedTagsForFile(db *sql.DB, filePath string) error {
-	_, err := db.Exec(`DELETE FROM media_tag_by_category WHERE media_path = ? AND category_label = ?`,
-		filePath, suggestedCategory)
-	if err != nil {
-		return err
-	}
-	media.InvalidateRandomSampleCache()
-	return nil
+func insertTagsForFile(db *sql.DB, filePath string, tags []TagInfo) error {
+	return writeTagsForFile(db, filePath, tags, false)
 }
 
-// insertTagsForFile inserts tags for a file into the database, all of them in
-// one write: one per tag meant waiting for the lock dozens of times a file.
-func insertTagsForFile(db *sql.DB, filePath string, tags []TagInfo) error {
+// Replace only model suggestions. Keep the delete and all new assignments
+// in the same transaction so a failed overwrite preserves the old tags. One
+// write per tag would also mean waiting for the lock dozens of times a file.
+func writeTagsForFile(db *sql.DB, filePath string, tags []TagInfo, overwrite bool) error {
 	if err := EnsureTagsExist(db, tags); err != nil {
 		return err
 	}
@@ -76,8 +68,8 @@ func insertTagsForFile(db *sql.DB, filePath string, tags []TagInfo) error {
 		return err
 	}
 	defer tx.Rollback()
-	// Counting the file's tags before and after gives the ones actually added,
-	// not the ignored duplicates. RowsAffected would too, but is always 0 on a
+	// Counting the file's tags gives the ones actually removed and added, not
+	// the ignored duplicates. RowsAffected would too, but is always 0 on a
 	// compact library, where the table is a view.
 	count := func() (n int, err error) {
 		err = tx.QueryRow(`SELECT COUNT(*) FROM media_tag_by_category WHERE media_path = ?`, filePath).Scan(&n)
@@ -86,6 +78,16 @@ func insertTagsForFile(db *sql.DB, filePath string, tags []TagInfo) error {
 	before, err := count()
 	if err != nil {
 		return err
+	}
+	kept := before
+	if overwrite {
+		if _, err := tx.Exec(`DELETE FROM media_tag_by_category WHERE media_path = ? AND category_label = ?`,
+			filePath, suggestedCategory); err != nil {
+			return fmt.Errorf("remove suggested tags: %w", err)
+		}
+		if kept, err = count(); err != nil {
+			return err
+		}
 	}
 	for _, t := range tags {
 		if _, err := tx.Exec(stmt, filePath, t.Label, t.Category, createdAt); err != nil {
@@ -96,22 +98,19 @@ func insertTagsForFile(db *sql.DB, filePath string, tags []TagInfo) error {
 	if err != nil {
 		return err
 	}
-	inserted := total - before
 	if err := tx.Commit(); err != nil {
 		return err
 	}
 	// New tag rows may make a previously-untagged path eligible for the
 	// swipe pool. Without this, auto-tagged paths never appear there until
 	// the sampler's TTL expires.
-	if inserted > 0 {
+	if kept < before || total > kept {
 		media.InvalidateRandomSampleCache()
-		// The "with tags" coverage stat counts items with ≥1 tag, so it only
-		// advances when this file went from untagged to tagged. If every tag
-		// the file now carries was inserted just now, this call was that
-		// transition.
-		if before == 0 {
-			notifyProgress(ProgressTags, 1)
-		}
+	}
+	// The "with tags" coverage stat counts items with ≥1 tag, so it only
+	// advances when this file went from untagged to tagged.
+	if before == 0 && total > 0 {
+		notifyProgress(ProgressTags, 1)
 	}
 	return nil
 }

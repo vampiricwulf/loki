@@ -109,8 +109,10 @@ func ingestLocalTaskWithOptions(j *jobqueue.Job, q *jobqueue.Queue, mu *sync.Mut
 
 	filesCh := make(chan scannedFile, 512)
 	walkDone := make(chan error, 1)
+	walkCtx, stopWalk := context.WithCancel(ctx)
+	defer stopWalk()
 	go func() {
-		err := streamMediaFiles(ctx, dirPath, recursive, filesCh, scan, warn)
+		err := streamMediaFiles(walkCtx, dirPath, recursive, filesCh, scan, warn)
 		close(filesCh)
 		walkDone <- err
 	}()
@@ -150,10 +152,10 @@ func ingestLocalTaskWithOptions(j *jobqueue.Job, q *jobqueue.Queue, mu *sync.Mut
 		}
 		return nil
 	}
-	// finishPartial makes whatever streamed in before a cancel/error durable
-	// and visible to downstream workflow steps.
+	// Only committed files are available to downstream workflow steps.
+	// Do not restart the retry window after a failed flush.
 	finishPartial := func() {
-		_, _ = batch.Flush()
+		insertedFiles = insertedFiles[:flushedInserts]
 		if len(insertedFiles) > 0 {
 			_ = q.RegisterOutputFiles(j.ID, insertedFiles)
 		}
@@ -173,6 +175,8 @@ scanLoop:
 	for {
 		select {
 		case <-ctx.Done():
+			n, _ := batch.Flush()
+			flushedInserts += n
 			finishPartial()
 			<-walkDone
 			q.PushJobStdout(j.ID, fmt.Sprintf("Task was canceled — %d file(s) added before cancel", len(insertedFiles)))

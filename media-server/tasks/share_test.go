@@ -178,12 +178,7 @@ func tagStep(t *testing.T, db *sql.DB) *atomic.Int64 {
 				Process: func(ctx context.Context, path, _ string) (*ItemCommit, error) {
 					label := fmt.Sprintf("tag-%d", calls.Add(1))
 					return &ItemCommit{Commit: func() error {
-						if run.Overwrite {
-							if err := removeSuggestedTagsForFile(db, path); err != nil {
-								return err
-							}
-						}
-						return insertTagsForFile(db, path, []TagInfo{{Label: label, Category: suggestedCategory}})
+						return writeTagsForFile(db, path, []TagInfo{{Label: label, Category: suggestedCategory}}, run.Overwrite)
 					}}, nil
 				},
 			}, nil

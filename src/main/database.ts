@@ -372,7 +372,7 @@ export async function initDB(db: Database) {
       { name: 'thumbnail_path_600', type: 'TEXT' },
       { name: 'thumbnail_path_1200', type: 'TEXT' },
       { name: 'transcript', type: 'TEXT' },
-      // ms since the epoch; written by the media server, read as the date sort.
+      // ms since the epoch; written by the media server, used for Modified sorting.
       { name: 'mtime', type: 'INTEGER' },
     ];
     for (const column of columnsToMigrate) {

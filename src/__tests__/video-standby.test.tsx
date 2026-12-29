@@ -45,6 +45,7 @@ jest.mock('../renderer/platform', () => ({
   mediaUrl: (p: string) => `media:${p}`,
   hlsUrl: null,
   playableVideo: {
+    lookup: (path: string) => mockConvert(path),
     open: (path: string) => mockConvert(path),
     cancel: () => undefined,
   },

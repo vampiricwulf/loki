@@ -12,6 +12,7 @@ import { searchSQL } from './compact';
 let dbPath = '';
 let lane: Promise<Database | null> | null = null;
 let last: Promise<unknown> = Promise.resolve();
+let generation = 0;
 
 async function open(file: string): Promise<Database | null> {
   const db = new Database(file);
@@ -26,6 +27,10 @@ async function open(file: string): Promise<Database | null> {
 }
 
 export async function closeCountLane(): Promise<void> {
+  // Queued counts belong to the previous library. Never reopen a connection
+  // for them after a switch or during shutdown.
+  generation += 1;
+  last = Promise.resolve();
   const closing = lane;
   lane = null;
   const db = await closing;
@@ -52,10 +57,14 @@ export function runCount(
   params: unknown[],
   name?: string
 ): Promise<{ count: number } | undefined> {
+  const requested = generation;
   const run = async () => {
+    if (requested !== generation) return undefined;
     if (dbPath) lane ??= open(dbPath);
     const db = (await lane) ?? shared;
-    return db.get(await searchSQL(db, sql), params as any[], name);
+    if (requested !== generation) return undefined;
+    const result = await db.get(await searchSQL(db, sql), params as any[], name);
+    return requested === generation ? result : undefined;
   };
   const result = last.then(run, run);
   last = result;

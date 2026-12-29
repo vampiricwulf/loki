@@ -82,8 +82,7 @@ func extractFrameForFile(ctx context.Context, mediaPath string, timeout time.Dur
 		}
 		fp, e := extractVideoFrame(fctx, mediaPath, "")
 		if e != nil {
-			var exitErr *exec.ExitError
-			if fctx.Err() == nil && (errors.As(e, &exitErr) || errors.Is(e, errNoFrame)) {
+			if fctx.Err() == nil && errors.Is(e, errNoFrame) {
 				return "", "", fmt.Errorf("%w: %w", errUndecodable, e)
 			}
 			return "", "", e
