@@ -170,7 +170,9 @@ export function Video({
     setOffer(null);
   };
 
-  // A failed decode can reuse a cached copy. Only a click starts ffmpeg.
+  // A failed decode can reuse a cached copy. Without one it is made right away:
+  // autoplay would stop at a question, and leaving the video or the button
+  // stops the work.
   const requestCopy = async (reason: 'error' | 'audio', start = false) => {
     if (!playableVideo || conversion.current) return;
     const request = { path, started: start };
@@ -183,6 +185,7 @@ export function Video({
     setConverting(false);
     if (result.status === 'needed') {
       setOffer(reason);
+      void requestCopy(reason, true);
       return;
     }
     setOffer(null);
