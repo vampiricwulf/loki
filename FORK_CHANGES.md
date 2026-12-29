@@ -1,71 +1,50 @@
 # Changes in this fork, for cherry-picking
 
-This fork carries a handful of changes on top of [SteveCastle/loki](https://github.com/SteveCastle/loki) `master`. Each feature below can be taken on its own. Every group was cherry-picked onto upstream `master` by itself and checked to apply cleanly, build (`go build ./...`) and pass the Go tests for `tasks`, `media` and the server package.
+This fork carries a handful of changes on top of [SteveCastle/loki](https://github.com/SteveCastle/loki) `master`. Each feature below can be taken with the ones it needs. Each was cherry-picked that way onto upstream 2.43.0, with the conflicts settled as described under [Taking everything](#taking-everything), and checked to build (`go build ./...`, `go vet ./...`). The Go tests for `tasks`, `media` and the server package were run on the whole list.
 
-The version in `package.json` is the same as upstream's (2.42.0), and the fork doesn't publish releases.
+The version in `package.json` is the same as upstream's (2.43.0), and the fork doesn't publish releases.
+
+Upstream 2.43.0 took 24 of these commits ([SteveCastle/loki#154](https://github.com/SteveCastle/loki/pull/154)), and they are gone from this guide. The features keep their numbers, so some are missing. Where a section names a commit that isn't in the table, upstream has it already.
 
 ## At a glance
 
 | # | Feature | Area | Commits, in order | Size |
 |---|---|---|---|---|
 | 1 | [Rating tag from Auto Tag](#1-rating-tag-from-auto-tag-153) | ONNX tagger | `bef71d2` | small |
-| 2 | [Auto Tag skips non-media files](#2-auto-tag-skips-non-media-files) | server | `43b6195` | 3 lines |
-| 3 | [Frames for every video type and AVIF](#3-frames-for-every-video-type-and-avif) | server | `bfe67bc` | small |
-| 4 | [Corrupt files are skipped, not retried forever](#4-corrupt-files-are-skipped-not-retried-forever) | tagger, embed, faces workers | `162fab9` (needs 3) | medium |
-| 5 | [Date sort uses the file's real modified time](#5-date-sort-uses-the-files-real-modified-time) | server, viewer, web UI | `4d27acc` `2fa534b` `18b584e` `caa36a8` `8dca9af` `71a00d5` `bccdf57` (the last needs `b40854a` from 20) | large |
-| 6 | [Workflow ordering, examples, and running from Home](#6-workflow-ordering-examples-and-running-from-home) | workflow editor, Home page | `94004f6` `fc7db26` `13834ed` `a4e7f08` `17b9e30` (the last needs 8 and `d730758` from 10) | medium |
-| 7 | [A typed search line](#7-a-typed-search-line) | viewer, server | `76c5648` `1865476` `471496a` `edd6ce5` `9b15f4a` `1199373` `342518c` `76384f6` `a7b951d` `2af43d5` `a9a3c4b` `023efde` `6cbdd43` (needs `4d27acc` and `2fa534b` from 5) | large |
+| 5 | [Dates of hard-linked files](#5-dates-of-hard-linked-files) | server | `71a00d5` `bccdf57` (the last needs `b40854a` from 20) | small |
+| 6 | [Two more jobs in Library Refresh](#6-two-more-jobs-in-library-refresh) | server | `17b9e30` (needs 8 and `d730758` from 10) | small |
+| 7 | [A typed search line](#7-a-typed-search-line) | viewer, server | `76c5648` `471496a` `edd6ce5` `9b15f4a` `1199373` `342518c` `76384f6` `a7b951d` `2af43d5` `a9a3c4b` `023efde` `6cbdd43` | large |
 | 8 | [Faster library searches](#8-faster-library-searches) | server, viewer | `90a2009` `a428d52` (needs 7) | medium |
-| 9 | [Tests leave your own logs alone](#9-tests-leave-your-own-logs-alone) | server tests | `c7c5a61` | small |
-| 10 | [Similar images as one item](#10-similar-images-as-one-item) | server, viewer | `d730758` `17a5add` `f7bfbdf` `1e22568` `9f631d1` `225c8e1` `840f663` `222b9af` `de1d35e` `cb48fa0` `f6c2ffd` `4293b75` (needs 7, and 11 before `1e22568`) | large |
-| 11 | [Changeable keyboard shortcuts](#11-changeable-keyboard-shortcuts) | viewer | `b2e331b` (needs `17a5add` and `f7bfbdf` from 10) | medium |
-| 12 | [Videos the browser can't decode](#12-videos-the-browser-cant-decode) | viewer | `7a12c3b` `982daa3` | medium |
-| 13 | [Jobs keep their results when the database is busy](#13-jobs-keep-their-results-when-the-database-is-busy) | server, viewer | `6ebb2a5` `114e4f4` `4dde266` `89ab50a` `f0a0d61` `e12da72` (`114e4f4` needs `4d27acc` from 5) | medium |
-| 14 | [Tag thumbnails don't wait for tag counts](#14-tag-thumbnails-dont-wait-for-tag-counts) | viewer | `b1c687a` | small |
+| 10 | [Similar images as one item](#10-similar-images-as-one-item) | server, viewer | `d730758` `17a5add` `f7bfbdf` `1e22568` `9f631d1` `225c8e1` `840f663` `222b9af` `de1d35e` `cb48fa0` `f6c2ffd` `4293b75` (needs 7) | large |
+| 12 | [Videos convert without a click](#12-videos-convert-without-a-click) | viewer | `27d4108` | small |
+| 13 | [Waiting for the write lock, and newer SQLite](#13-waiting-for-the-write-lock-and-newer-sqlite) | server, viewer | `4dde266` `f0a0d61` `e12da72` | small |
 | 15 | [Writes take turns](#15-writes-take-turns) | server | `820fceb` | small |
-| 16 | [Searches from memory](#16-searches-from-memory) | server, viewer | `194aec8` `1b4cfd1` `d734ead` (needs 5, 7 and `4dde266` `f0a0d61` from 13) | medium |
-| 17 | [A compact library](#17-a-compact-library) | server, viewer | `ea22c90` `ec11cd0` `db4c5b2` `f984d59` `36161f3` `6a09ef1` `43c4915` `7e91df0` `5177d3c` `ef601e2` `30698f5` `84d26e4` `9632b0c` (needs 5, 7, 8, 10, 11, 13, 14, 15, 16) | large |
+| 16 | [Searches from memory](#16-searches-from-memory) | server, viewer | `194aec8` `1b4cfd1` `d734ead` (needs 7 and `4dde266` `f0a0d61` from 13) | medium |
+| 17 | [A compact library](#17-a-compact-library) | server, viewer | `ea22c90` `ec11cd0` `db4c5b2` `f984d59` `36161f3` `6a09ef1` `43c4915` `7e91df0` `5177d3c` `ef601e2` `30698f5` `84d26e4` `9632b0c` (needs 7, 8, 10, 13, 15, 16) | large |
 | 18 | [Shorter job records](#18-shorter-job-records) | server | `301f4ff` (needs `90a2009` from 8) | small |
-| 19 | [Thumbnail cleanup with the viewer open](#19-thumbnail-cleanup-with-the-viewer-open) | server | `431bc58` | small |
 | 20 | [Hard links for identical files](#20-hard-links-for-identical-files) | server | `b40854a` `1c537e0` `39acbca` (the last needs `17b9e30` from 6) | medium |
-| 21 | [One content, many files](#21-one-content-many-files) | server, viewer | `2f354b2` `8a75c0c` `455c239` `0fd2195` `4da2dce` `aacd623` `d035654` `554bf23` `98c146e` `d6004d0` `7eefe8e` `bc2338d` `458e465` `ffc4869` `dfcef00` (needs 5, 6, 7, 8, 10, 11, 13 to 17 and 20) | large |
+| 21 | [One content, many files](#21-one-content-many-files) | server, viewer | `2f354b2` `8a75c0c` `455c239` `0fd2195` `4da2dce` `aacd623` `d035654` `554bf23` `98c146e` `d6004d0` `7eefe8e` `bc2338d` `458e465` `ffc4869` `dfcef00` (needs 5, 6, 7, 8, 10, 13, 15 to 17 and 20) | large |
 | 22 | [Autoplay needs the loops and the time](#22-autoplay-needs-the-loops-and-the-time) | viewer | `0b06216` | small |
-| 23 | [Loops of a short video are counted once](#23-loops-of-a-short-video-are-counted-once) | viewer | `028f097` | small |
-| 24 | [GIF loops in the web viewer](#24-gif-loops-in-the-web-viewer) | web viewer | `09d7b00` | small |
 | 25 | [Autoplay plays the look-alikes behind a picture](#25-autoplay-plays-the-look-alikes-behind-a-picture) | viewer | `ac794d9` (needs 10 and 22) | small |
 | 26 | [How censored each look-alike is](#26-how-censored-each-look-alike-is) | server, viewer | `673e015` (needs 10, and 21 up to `d035654`) | small |
 | 27 | [Autoplay skips censored versions](#27-autoplay-skips-censored-versions) | viewer | `4e69193` (needs 25 and 26) | small |
 | 28 | [Autoplay loads the next file ahead](#28-autoplay-loads-the-next-file-ahead) | viewer | `5142824` (needs 27) | small |
-| 29 | [Autoplay keeps the next video ready](#29-autoplay-keeps-the-next-video-ready) | viewer | `900e4a6` (needs 12, 23 and 28) | small |
+| 29 | [Autoplay keeps the next video ready](#29-autoplay-keeps-the-next-video-ready) | viewer | `900e4a6` (needs 28) | small |
 | 30 | [An optimized GIF keeps its results](#30-an-optimized-gif-keeps-its-results) | server | `e9ec59e` (needs 21) | small |
 | 31 | [New GIFs optimized before they are hashed](#31-new-gifs-optimized-before-they-are-hashed) | server | `5340d61` (needs 30) | medium |
 | 32 | [Autoplay plays a long video once](#32-autoplay-plays-a-long-video-once) | viewer | `8d753bc` `0e98246` (needs 29) | small |
 
-Each commit makes one change. The history is a straight line on top of upstream `master`:
+Each commit makes one change. In order:
 
 ```mermaid
 gitGraph
   commit id: "upstream master"
   branch fork
   commit id: "bef71d2 rating"
-  commit id: "43b6195 autotag ext"
-  commit id: "bfe67bc frames"
-  commit id: "162fab9 undecodable"
-  commit id: "4d27acc mtime"
-  commit id: "2fa534b viewer"
-  commit id: "18b584e File Info"
-  commit id: "caa36a8 checkbox"
-  commit id: "8dca9af column"
-  commit id: "94004f6 sockets"
-  commit id: "fc7db26 labels"
-  commit id: "13834ed examples"
-  commit id: "a4e7f08 Home panel"
   commit id: "76c5648 LINE queries"
-  commit id: "1865476 orientation"
   commit id: "471496a line jobs"
   commit id: "edd6ce5 parser"
   commit id: "9b15f4a search line"
-  commit id: "c7c5a61 test logs"
   commit id: "90a2009 search indexes"
   commit id: "a428d52 spare indexes"
   commit id: "1199373 tag gaps"
@@ -80,19 +59,12 @@ gitGraph
   commit id: "17b9e30 refresh steps"
   commit id: "17a5add list helper"
   commit id: "f7bfbdf one per set"
-  commit id: "b2e331b shortcuts"
   commit id: "1e22568 side bar"
-  commit id: "7a12c3b playable copy"
-  commit id: "982daa3 error screen"
   commit id: "9f631d1 least censored"
   commit id: "225c8e1 GIFs in the bar"
-  commit id: "6ebb2a5 retry locked"
-  commit id: "114e4f4 short ingest writes"
   commit id: "4dde266 wait to write"
-  commit id: "89ab50a tags in one write"
   commit id: "f0a0d61 server SQLite"
   commit id: "e12da72 viewer SQLite"
-  commit id: "b1c687a count connection"
   commit id: "820fceb write queue"
   commit id: "194aec8 list writer"
   commit id: "1b4cfd1 search index"
@@ -110,7 +82,6 @@ gitGraph
   commit id: "ef601e2 one tag index"
   commit id: "30698f5 back to original"
   commit id: "84d26e4 keeps both copies"
-  commit id: "431bc58 skip browser files"
   commit id: "b40854a linked uploads"
   commit id: "1c537e0 hard link job"
   commit id: "39acbca in the example"
@@ -138,8 +109,6 @@ gitGraph
   commit id: "ffc4869 older contents get their hash"
   commit id: "dfcef00 two more tests"
   commit id: "0b06216 autoplay: loops and time"
-  commit id: "028f097 short video loops"
-  commit id: "09d7b00 GIF seconds"
   commit id: "ac794d9 autoplay: look-alikes"
   commit id: "673e015 censor levels"
   commit id: "4e69193 autoplay: skip censored"
@@ -150,6 +119,7 @@ gitGraph
   commit id: "8d753bc web viewer: streams loop"
   commit id: "0e98246 autoplay: long videos once"
   commit id: "9632b0c analysis reads half precision"
+  commit id: "27d4108 converts without a click"
 ```
 
 ### Taking everything
@@ -157,12 +127,29 @@ gitGraph
 ```bash
 git remote add wulf https://github.com/vampiricwulf/loki.git
 git fetch wulf
-git cherry-pick -x bef71d2 43b6195 bfe67bc 162fab9 4d27acc 2fa534b 18b584e caa36a8 8dca9af 94004f6 fc7db26 13834ed a4e7f08 76c5648 1865476 471496a edd6ce5 9b15f4a c7c5a61 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf b2e331b 1e22568 7a12c3b 982daa3 9f631d1 225c8e1 6ebb2a5 114e4f4 4dde266 89ab50a f0a0d61 e12da72 b1c687a 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 431bc58 b40854a 1c537e0 39acbca 840f663 71a00d5 bccdf57 222b9af 2f354b2 8a75c0c 455c239 0fd2195 4da2dce aacd623 d035654 de1d35e cb48fa0 f6c2ffd 4293b75 554bf23 98c146e d6004d0 7eefe8e bc2338d 458e465 ffc4869 dfcef00 0b06216 028f097 09d7b00 ac794d9 673e015 4e69193 5142824 900e4a6 e9ec59e 5340d61 8d753bc 0e98246 9632b0c
+git cherry-pick -x bef71d2 76c5648 471496a edd6ce5 9b15f4a 90a2009 a428d52 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43 d730758 17b9e30 17a5add f7bfbdf 1e22568 9f631d1 225c8e1 4dde266 f0a0d61 e12da72 820fceb 194aec8 1b4cfd1 d734ead ea22c90 ec11cd0 db4c5b2 f984d59 36161f3 6a09ef1 43c4915 7e91df0 5177d3c 301f4ff ef601e2 30698f5 84d26e4 b40854a 1c537e0 39acbca 840f663 71a00d5 bccdf57 222b9af 2f354b2 8a75c0c 455c239 0fd2195 4da2dce aacd623 d035654 de1d35e cb48fa0 f6c2ffd 4293b75 554bf23 98c146e d6004d0 7eefe8e bc2338d 458e465 ffc4869 dfcef00 0b06216 ac794d9 673e015 4e69193 5142824 900e4a6 e9ec59e 5340d61 8d753bc 0e98246 9632b0c
 ```
 
-`162fab9` stops with a conflict in the imports of `media-server/cmd/embed/main.go`, because `upstream/master` now imports `encoding/json` where it adds `errors`. Keep both lines; nothing else conflicts.
+Upstream adapted some of the commits it took, so eight of these stop with a conflict:
 
-The result is the same as this fork's `master`, apart from this guide, the README and the commit below.
+| Commit | File | What to keep |
+|---|---|---|
+| `17a5add` `f7bfbdf` | `hotkey-controller.tsx` | Upstream's `keyCombo` import and the commit's `library-view` import |
+| `f7bfbdf` `1e22568` `840f663` | `state.tsx` | Upstream's `defaultHotkeys` code, with the commit's new settings (`groupSimilar`, `similarBar`, `similarThreshold`, `similarHideCopies`) above it. For `1e22568`, also add `previousSimilar: 'arrowup'` and `nextSimilar: 'arrowdown'` to `hotkey-defaults.ts` |
+| `ec11cd0` | `tasks/db_tags.go` | `writeTagsForFile` as it is on this fork's `master`. It counts rows, because a compact library reports none as changed |
+| `36161f3` | `count-lane.ts` | Upstream's `generation` checks, with `sql` replaced by `await searchSQL(db, sql)` |
+| `8a75c0c` | `tasks/itemops.go` | The commit's block, ending with upstream's `MetadataOnly` check. Upstream removed `removeSuggestedTagsForFile`, so use `writeTagsForFile` in `share.go`, `share_test.go` and `identify.go`, as `master` does |
+| `5340d61` | `tasks/ingest_local.go` | The commit's `add`, then upstream's comment |
+
+The list builds after that, but five server tests fail, because the in-memory index and the recorded queries don't know upstream's `modifiedMs` yet. The fork's version of ten files settles it:
+
+```bash
+git checkout wulf/master -- media-server/loki_api.go media-server/media_items_json.go media-server/media_query.go media-server/media_query_index.go media-server/media_query_index_test.go media-server/media_query_test.go media-server/testdata/line-search-sql.json src/__tests__/query-sql.test.ts src/main/media.ts src/main/query-sql.ts
+```
+
+This also brings the fork's meaning of **Date**: the file's modified time, or when the tag was added if that isn't known. Upstream keeps Date as the tag's date, next to its new **Modified**. The index relies on the fork's meaning: to save memory it leaves out the tag's date for a file that has a modified time.
+
+The server is then the same as this fork's, apart from two numbers in a test. Run `npm run docs:api` to bring `docs/server/api.html` up to date. `27d4108` is not in the list, because upstream chose the opposite (see [feature 12](#12-videos-convert-without-a-click)).
 
 ### Not for upstream
 
@@ -170,15 +157,22 @@ The result is the same as this fork's `master`, apart from this guide, the READM
 
 ### Taking one feature
 
-Use that feature's commits from the table, in the order shown. For example, to take only the workflow changes:
+Use that feature's commits from the table, in the order shown. For example, to take only the search line:
 
 ```bash
-git cherry-pick -x 94004f6 fc7db26 13834ed a4e7f08
+git cherry-pick -x 76c5648 471496a edd6ce5 9b15f4a 1199373 342518c 76384f6 a7b951d 2af43d5 a9a3c4b 023efde 6cbdd43
 ```
 
-Within a group the commits build on each other, so take the whole group or a prefix of it. In feature 5, `4d27acc` is the base and the other five add to it. In feature 6, `94004f6` is the base, and `17b9e30` can be left out: it adds two jobs from features 8 and 10 to the example. Feature 7 needs the first two commits of feature 5, because its queries return the modified time. `1865476` is a separate fix that can be taken alone. The commits of feature 7 after `9b15f4a` are fixes to it. Each applies on its own after `9b15f4a`, except that `342518c` needs `1199373`, and `6cbdd43` needs the ones before it. Feature 8 needs feature 7, whose recorded queries its tests check; `a428d52` needs `90a2009`. In feature 10, the server's job (`d730758`) and the helper (`17a5add`) each apply alone; the rest needs feature 7. Features 10 and 11 meet in the key handling, so to take both in full use `d730758 17a5add f7bfbdf b2e331b 1e22568 9f631d1 225c8e1`, in that order, after feature 7. The two commits of feature 12 need nothing else, and `7a12c3b` can be taken without `982daa3`. In feature 13, `6ebb2a5`, `4dde266`, `89ab50a` and `e12da72` each apply alone; `114e4f4` needs `4d27acc` and `6ebb2a5`, and `f0a0d61` needs `4dde266`. Feature 4 needs feature 3: without it, `.m4v` and `.avif` files would be skipped for good instead of tagged. Feature 21 needs most of the others, as its section says, but its `4da2dce` applies alone.
+Within a group the commits build on each other, so take the whole group or a prefix of it. The conflicts above come up in a single feature too, when it contains one of those commits.
 
-The ONNX workers (`cmd/onnxtag`, `cmd/embed`) are built separately from the server. Features 1 and 4 change them, so they need rebuilding with `media-server/scripts/fetch-bundled-deps.{ps1,sh}` as well as the server.
+- **Feature 7:** the commits after `9b15f4a` are fixes to it. Each applies on its own after `9b15f4a`, except that `342518c` needs `1199373`, and `6cbdd43` needs the ones before it.
+- **Feature 8** needs feature 7, whose recorded queries its tests check. `a428d52` needs `90a2009`.
+- **Feature 10:** the server's job (`d730758`) and the helper (`17a5add`) each apply alone; the rest needs feature 7.
+- **Feature 13:** `4dde266` and `e12da72` each apply alone, and `f0a0d61` needs `4dde266`.
+- **Feature 16** without the rest: `item()` in `media_query_index.go` has to set `ModifiedMs`, and `appendJSON` in `media_items_json.go` has to write it.
+- **Feature 21** needs most of the others, as its section says, but its `4da2dce` applies alone.
+
+The ONNX workers (`cmd/onnxtag`, `cmd/embed`) are built separately from the server. Feature 1 changes them, so they need rebuilding with `media-server/scripts/fetch-bundled-deps.{ps1,sh}` as well as the server.
 
 ---
 
@@ -195,108 +189,25 @@ before:  1girl, solo, outdoors, smile, ...
 after:   general, 1girl, solo, outdoors, smile, ...
 ```
 
-## 2. Auto Tag skips non-media files
+## 5. Dates of hard-linked files
 
-Commit `43b6195`, three lines in `tasks/ops_pool.go`.
+Commits `71a00d5` (dates only move forward) and `bccdf57` (the Modified Time step and linked files). They matter once files are hard-linked, by feature 20 or by another program.
 
-Auto Tag (ONNX) now applies only to image and video extensions, like the other ops do through `Applies`. Audio and other files used to reach the tagger and fail with `image: unknown format` on every run.
-
-## 3. Frames for every video type and AVIF
-
-Commit `bfe67bc`, in `tasks/embed_pool.go`, with a test in `tasks/autotag_pool_test.go`.
-
-Auto Tag, Embed and Faces pull a frame out with ffmpeg for files the Go image decoders can't read. The list was `mp4, mov, avi, mkv, webm, wmv, gif, heic, heif`. It now covers every extension in the canonical video list, `.m4v` and `.mpg` among them, plus `.avif`. Those files used to reach the image decoder and fail.
-
-## 4. Corrupt files are skipped, not retried forever
-
-Commit `162fab9`, which needs feature 3, in the `cmd/onnxtag` and `cmd/embed` workers, `onnxtag`, `onnxface`, and the autotag, embed and faces ops.
-
-A file that can't be decoded used to fail Auto Tag, Embed and Faces on every run, because the job errored and the file was never marked done. Now:
-
-- `onnxtag.ErrUndecodable` wraps image decode failures.
-- The `--serve` workers answer `SKIP <msg>` instead of `ERR <msg>` for them.
-- The item ops, and Fix Faces, treat `SKIP` as "no result", the same way they treat an ffmpeg run that produces no frame.
-
-A missing ffmpeg, a timeout or a cancellation still fail, and callers that process a single file still get the real error. Without feature 3, `.m4v` and `.avif` files would fail to decode, and this change would then skip them permanently.
-
-On `upstream/master` it conflicts in the imports of `cmd/embed/main.go`: keep both `encoding/json` and `errors`.
-
-| | A truncated `broken.jpg` in a run |
-|---|---|
-| Before | the item errors, the job ends failed, and the next run tries the same file again |
-| After | the item counts as skipped, the job completes, and the file isn't retried |
-
-## 5. Date sort uses the file's real modified time
-
-Commits `4d27acc` (server), `2fa534b` (viewer), `18b584e` (File Info card), `caa36a8` (Media Browser checkbox), `8dca9af` (Media Browser column), `71a00d5` (dates only move forward) and `bccdf57` (the Modified Time step and linked files).
-
-Sorting by Date used the tag's `created_at`. The Go server writes that in seconds and the desktop app writes it in milliseconds, and re-tagging resets it. A batch of re-tagged videos (mp4, m4v) would jump to the top whatever their file dates were. The fork adds a `media.mtime` column (milliseconds since the epoch) holding the file's own modified time, and both query builders sort on it.
-
-```mermaid
-flowchart LR
-  F[File on disk or S3] -->|os.Stat / HeadObject| B[storage.Backend.Stat]
-  B --> I[ingest and directory scans<br/>through MediaUpsertSQL]
-  B --> O[Modified Time item op<br/>--ops mtime, for existing rows]
-  I --> M[(media.mtime, ms)]
-  O --> M
-  M --> S[media_query.go<br/>mtimeMsSQL]
-  M --> V[src/main/query-sql.ts<br/>and loadMediaByTags]
-  S --> D1[Server and web UI date sort]
-  V --> D2[Viewer date sort]
-```
-
-When `mtime` is unknown, it falls back to the tag's `created_at`, converted to milliseconds. The two query builders keep the same column order.
-
-- **`4d27acc`, server.**
-  - Adds the column, and `Stat` on both storage backends (`storage.Backend` gains a method, so the test fakes do too).
-  - Ingest and directory scans stamp `mtime` through the shared upsert. It is refreshed when the file changes and never overwritten with an unknown value.
-  - Adds a `mtime` item op for existing rows.
-- **`2fa534b`, viewer.** `query-sql.ts` and `loadMediaByTags` put `media.mtime` in the `created_at` slot. The desktop schema gains the column.
-- **`18b584e`, File Info card.**
-  - The Home page's File Info card also runs the `mtime` op and shows a "Modified times" bar.
-  - Stats report `withMtime`, and the auto-scheduler fills in rows that have no `mtime`.
-  - The query language gains `mtime:null`. Before, an unknown field matched every row.
-
-  ![File Info card with a Modified times bar](docs/fork/home-file-info.png)
-
-- **`caa36a8`, Media Browser checkbox.** The Generate panel offers a Modified Time option. The op is also registered as a standalone task, "Record Modified Times", because a single checked op runs as its own command.
-
-  ![Media Browser Generate panel with Modified Time checked](docs/fork/media-browser-generate.png)
-
-- **`8dca9af`, Media Browser column.** Media Browser rows show a Modified column, and the item JSON carries `mtime`.
-
-  ![Media Browser with a Modified column](docs/fork/media-browser-modified.png)
-
-- **`71a00d5`, dates only move forward.** The shared upsert of `4d27acc` replaced a stored date whenever the date on disk differed, and listing a folder as an admin runs it for every file listed. It now replaces a stored date only with a newer one.
+- **`71a00d5`, dates only move forward.** The shared upsert replaces a stored date whenever the date on disk differs, and listing a folder as an admin runs it for every file listed. With this commit it replaces a stored date only with a newer one.
   - The names of a hard-linked file share one date on disk, and the Hard Link Duplicates job of feature 20 leaves the oldest there. Before this commit, listing such a folder gave every one of those library items that shared date.
   - A file that was modified still moves up. A file whose date was set back keeps the stored one.
-  - Take it with `1c537e0` if you take feature 20. It needs only `4d27acc`.
+  - Take it with `1c537e0` if you take feature 20. It stands alone.
 
-- **`bccdf57`, the Modified Time step and linked files.** With **Overwrite Existing**, the step of `4d27acc` gave every name of a hard-linked file the one date they share on disk. It now leaves the stored date of such a file alone unless the date on disk is newer.
+- **`bccdf57`, the Modified Time step and linked files.** With **Overwrite Existing**, the step gave every name of a hard-linked file the one date they share on disk. It now leaves the stored date of such a file alone unless the date on disk is newer.
   - An item without a date is still filled, and a file with one name follows the disk as before.
-  - It reads the link count through the `fileid` package, so it needs `b40854a` from feature 20, and `4d27acc`.
+  - It reads the link count through the `fileid` package, so it needs `b40854a` from feature 20.
   - Checked on a throwaway server with four generated files, three of them names of one file: after the step ran with Overwrite the three kept their own dates, and after the file was given a newer date all three took it.
 
-## 6. Workflow ordering, examples, and running from Home
+## 6. Two more jobs in Library Refresh
 
-Commits `94004f6` (sockets), `fc7db26` (labels), `13834ed` (examples), `a4e7f08` (Home panel) and `17b9e30` (two more steps in the example).
+Commit `17b9e30`. It adds the jobs of features 10 and 8 to the Library Refresh example, so that a library is ready to browse when the workflow ends. Both also run when the folder held nothing new.
 
-**`94004f6`, `fc7db26`: every task can be ordered after any other.**
-- Every task node now always has a **run after** input and a **run next** output.
-- Before, the editor hid "after" on nodes such as Ingest and Faces. A task with no file output, such as Clean Up Missing Media, had nothing to drag from. Ordering two such tasks meant editing the JSON, and the editor then drew the wire from a socket that didn't exist.
-- Run next connects only to run after. Dragging it anywhere else is refused with a message, and the server rejects it too.
-- Older saved wires into `after` load as leaving run next, and `lokictl graph connect a b.after` uses it by default.
-- Only the labels are new: wires still save as `after` and `done`, so saved workflows keep working.
-
-![Two cleanup tasks ordered with run next into run after](docs/fork/editor-ordering-sockets.png)
-
-![Dragging run next onto a file input is refused](docs/fork/editor-run-next-refused.png)
-
-**`13834ed`: example workflows ship with the server.**
-- `GET /workflows/examples` serves graphs embedded from `tasks/examples/*.json`.
-- The editor lists them under **Examples** in its workflow picker. Opening one starts a new, unsaved workflow, so deleting a saved copy doesn't bring it back.
-- A test compiles every example, so renaming a task breaks the test rather than the example.
-- The first example is **Library Refresh**:
+`39acbca` from feature 20 adds Hard Link Duplicates after them. `aacd623` from feature 21 puts Ingest first, has it link identical files, and has Process queue the two jobs, so the three added steps are gone again. With every feature taken, the example is:
 
 ```mermaid
 flowchart LR
@@ -309,26 +220,9 @@ flowchart LR
   G -.->|then| S[Speed Up Searches]
 ```
 
-This is the example with every feature taken. With `13834ed` alone it is Clean Up Missing Media, Clean Up Orphaned Thumbnails, Ingest and Process, in that order.
-
-![The examples group in the workflow picker](docs/fork/editor-examples.png)
-
-![The Library Refresh example in the editor](docs/fork/editor-library-refresh.png)
-
-The example's Process step includes the `mtime` op from feature 5. Without feature 5, Process logs `Unknown operation "mtime"` and runs the other ops. To avoid the message, remove `mtime` from `tasks/examples/library-refresh.json`.
-
-**`17b9e30`** adds the last two steps, the jobs from features 10 and 8, so that a library is ready to browse when the workflow ends. Both also run when the folder held nothing new. `39acbca` from feature 20 adds Hard Link Duplicates after them. `aacd623` from feature 21 puts Ingest first, has it link identical files, and has Process queue the two jobs, so the three added steps are gone again. The screenshot above shows the example as `13834ed` made it.
-
-**`a4e7f08`: run a saved workflow from the Home page.**
-- A Run a Workflow panel above Active Jobs lists saved workflows, with a box for each input the chosen workflow asks for at run time. Folder inputs get the library's path suggestions.
-- It also has Run and "Open in editor" buttons, and remembers the last workflow picked.
-- Accounts that can't list workflows (not admins) don't see the panel.
-
-![Run a Workflow panel above Active Jobs](docs/fork/home-run-workflow.png)
-
 ## 7. A typed search line
 
-Commits `76c5648` (queries), `1865476` (orientation in jobs), `471496a` (jobs), `edd6ce5` (parser) and `9b15f4a` (search box), then the fixes listed at the end of this section.
+Commits `76c5648` (queries), `471496a` (jobs), `edd6ce5` (parser) and `9b15f4a` (search box), then the fixes listed at the end of this section.
 
 The search box in the command palette and the taxonomy sidebar is now one line of text with E-Hentai's search operators. The line is the whole search; only similarity searches (find similar, search by meaning, screen clip, face) are still chips beside it.
 
@@ -353,8 +247,6 @@ The search box in the command palette and the taxonomy sidebar is now one line o
 ![The box says how short words were read](docs/fork/search-line-sidebar.png)
 
 **`76c5648`: query mode `LINE`**, in `src/main/query-sql.ts` and `POST /api/media/query`. Every plain predicate applies, no excluded one, and at least one of those marked `any`. The existing modes are unchanged. Both builders are tested against one recorded file, `media-server/testdata/line-search-sql.json`; after an intended change, `LINE_SQL_UPDATE=1 go test . -run Line` rewrites it.
-
-**`1865476`: right-click jobs keep the orientation filter.** It was left out of the job's query, so the job ran on files the search didn't show.
 
 **`471496a`: jobs on a line search** carry it as one `line:"…"` condition. An older server would ignore that condition and run on the whole library, so the server now lists `line-search` under `features` in `GET /health`, and the viewer refuses to send such a job without it. Update the server along with the viewer. The last commit also routes tags containing `*` or `%` through this condition, so those only match literally in jobs once it is in.
 
@@ -398,13 +290,9 @@ The web sidebar's tag count went from 28.3 s to 0.06 s for a first count. The se
 
 **`a428d52`** drops five indexes that repeat the start of another one: `idx_mtc_tag_label`, `idx_mtbc_tag_label`, `idx_mtc_media_path`, `idx_mtbc_media_path` and `idx_media_path`. On the copy they took more space than the new ones add. The file itself doesn't shrink, but SQLite reuses the space. An older viewer or server creates some of them again when it opens the library, so update both before running the job.
 
-## 9. Tests leave your own logs alone
-
-Commit `c7c5a61`. Running the Go tests added entries to the developer's real `query-log.jsonl` and `workflow-runs.json`. The query log is now off in tests, and workflow runs go to a temporary folder. Both files also follow `LOWKEY_CONFIG_PATH`, so a second server started beside the main one keeps its own.
-
 ## 10. Similar images as one item
 
-Commits `d730758` (job and API), `17a5add` (helper), `f7bfbdf` (the library), `1e22568` (the side bar), `9f631d1` (the least censored file first), `840f663` (exact copies), `222b9af` (100% matches), `de1d35e` (pairs the job missed), `cb48fa0` (groups around the best file), `f6c2ffd` (look-alikes in different groups) and `4293b75` (what the number counts). The side bar's keys are part of feature 11's list, so take `b2e331b` before it.
+Commits `d730758` (job and API), `17a5add` (helper), `f7bfbdf` (the library), `1e22568` (the side bar), `9f631d1` (the least censored file first), `840f663` (exact copies), `222b9af` (100% matches), `de1d35e` (pairs the job missed), `cb48fa0` (groups around the best file), `f6c2ffd` (look-alikes in different groups) and `4293b75` (what the number counts). The side bar's keys are part of upstream's list of shortcuts.
 
 A library with several sizes, crops or edits of the same picture lists it once, with a number for how many files there are. Opening it shows the others in a faded bar at the side.
 
@@ -464,7 +352,7 @@ Within a step the order is as before: most pixels, then the bigger file. A file 
 - How it compares: files that share a bucket and are similar are linked first, on all cores. Groups then form within each chain of links. In a chain of up to 16,384 files every pair is compared, so a pair the hashing missed is still found when other files link the two. The files of longer chains go through the buckets a second time; that keeps eight bytes per file and table in memory.
 - Timed on a library of several hundred thousand images, the comparing alone: 46 s at 96% and 24 s at 98%, where `de1d35e` by itself took a minute and a half at 96%. Below that most of such a library is one chain: 220 s at 90% and 90 s at 80%.
 - **Run Group Similar Files once** after taking it. Groups change: where one file has many look-alikes they get larger.
-- It needs `de1d35e` and `9f631d1`. Taken without `d035654` from feature 21, the generated `docs/server/api.html` conflicts: take either side and run `npm run docs:api`. Nothing else conflicts, and the server tests pass that way.
+- It needs `de1d35e` and `9f631d1`. Taken without `d035654` from feature 21, the generated `docs/server/api.html` conflicts: take either side and run `npm run docs:api`. Apart from the conflicts listed under Taking everything, nothing else does, and the server tests pass that way.
 - Checked by the tests and by timing runs that read a library without writing to it. Nothing was looked at in the viewer, and no screenshot was taken.
 
 **`f6c2ffd`: a search lists one of two look-alikes that are in different groups.** This is what `cb48fa0` left. Two files of different groups can look alike while neither looks like the other group's best file. The whole library lists neither, as each is behind its group's best file. A search that finds both and neither best file listed both, each in the other's side bar.
@@ -480,7 +368,7 @@ Within a step the order is as before: most pixels, then the bigger file. A file 
   - A side bar set to a lower percentage than the job's shows look-alikes the job did not record.
 - Timed on that library, the job's comparing: 55 s at 96% where it took 46 s, 68 s at 95%, and 260 s at 90% where it took 220 s. In the viewer, making the pairs ready took 0.2 s once, and listing the whole library 0.3 to 0.4 s where it took 0.2 s; a search of a few thousand files took a millisecond either way.
 - **Run Group Similar Files once** after taking it, with both the server and the viewer updated. Until then the list is what it was.
-- It needs `cb48fa0`. Taken without `d035654` from feature 21, the generated `docs/server/api.html` conflicts as it does for `cb48fa0`: take either side and run `npm run docs:api`. Nothing else conflicts. The server tests pass that way; the viewer's tests were run on the fork's `master` only.
+- It needs `cb48fa0`. Taken without `d035654` from feature 21, the generated `docs/server/api.html` conflicts as it does for `cb48fa0`: take either side and run `npm run docs:api`. Apart from the conflicts listed under Taking everything, nothing else does. The server tests pass that way; the viewer's tests were run on the fork's `master` only.
 - Checked by the tests, which include a run of the list rule on random groups, pairs and searches against the rule as written above, by the race detector on the grouping tests, and by the runs described under "What is left", which read a library without writing to it. Nothing was looked at in the viewer, and no screenshot was taken.
 
 **`4293b75`: the number on an item counts what its side bar holds.** The number used to count the files of the list that the item stands for. In a search that is fewer than the side bar shows, because the bar holds the picture's look-alikes from the whole library, found by the search or not. An item could say 4 beside a bar of 14.
@@ -498,36 +386,17 @@ Within a step the order is as before: most pixels, then the bigger file. A file 
 
 The viewer reads the sets from the database itself, so grouping works without the server running. The job and the search for files added since need the server. The app ships SQLite 3.41, so its query avoids `ORDER BY` inside an aggregate.
 
-## 11. Changeable keyboard shortcuts
+## 12. Videos convert without a click
 
-Commit `b2e331b`. The shortcuts in the settings were a fixed list. Clicking one now waits for the new key. A key that is in use is refused with the name of what it does. The two that work while held, Toggle Tag Preview and Toggle Tag All, stay as they are.
+Commit `27d4108`. Desktop viewer only.
 
-## 12. Videos the browser can't decode
+Upstream asks before it converts a video the player can't decode, with a **Convert for playback** button. This commit starts at once and leaves the button to cancel, as the fork did before. Autoplay would otherwise stop at the question. Skip it if asking first is what you want.
 
-Commits `7a12c3b` (the converted copy, in the new `src/main/playable-video.ts`) and `982daa3` (the error screen). Desktop viewer only.
+## 13. Waiting for the write lock, and newer SQLite
 
-Chromium has no Motion JPEG decoder, so an MKV holding one showed "Media unavailable" although the file was fine. When the main player's `<video>` fails, or loads with sound but no picture, the viewer now makes an H.264 copy with the bundled ffmpeg and plays that. It says "Converting this video to play it…" meanwhile.
+SQLite lets one connection write at a time.
 
-- The viewer asks only after playback has failed, so videos that play are not touched and no codec list is needed. The original is only read.
-- Copies are kept in `playable-video` under the app's data folder, up to 4 GB, and the ones played longest ago go first. An edited file converts again.
-- Moving to another file, or quitting, stops the conversion.
-- The copy is 4:4:4, because 4:2:0 can't hold an odd width or height, and uses the normal video range, because full-range H.264 showed too bright.
-- The thumbnail lists don't convert anything.
-
-The error screen used to say "Media unavailable" for any file that failed to load, and offered **Remove from Library**, which erases the item's tags. It now checks whether the file exists. If it does, the screen says so and leaves that button out. The web UI can't check, and is unchanged.
-
-![The error screen for a damaged file that is still on disk](docs/fork/unshowable-file.png)
-
-Checked in the packaged app with generated clips: Motion JPEG in 4:4:4 (799×451) and 4:2:0, one with sound, a damaged file, a sound-only MP4, and H.264 files that should be left alone.
-
-## 13. Jobs keep their results when the database is busy
-
-SQLite lets one connection write at a time. The server waited 5 seconds for its turn, then logged `write failed: database is locked` and dropped the file's result.
-
-- **`6ebb2a5`: results are kept.** A job's save is tried again for up to 2 minutes while the database is locked, or until the job is cancelled. Any other error is reported at once. An item op's `Commit` can therefore run more than once, so it must be safe to repeat.
-- **`114e4f4`: ingest no longer holds the lock.** It opened a transaction at the first new file and kept it open for up to 2 seconds while it scanned the disk. Files are now collected first and stored in one short write.
 - **`4dde266`: transactions wait for their turn.** With `_txlock=immediate`, a transaction takes the write lock when it begins. One that read first and wrote later failed at once, without waiting, if another writer committed in between.
-- **`89ab50a`: a file's tags are one write**, where each tag was its own. They are also all stored or none.
 - **`f0a0d61` and `e12da72`: newer SQLite.** The server goes from 3.50.1 to 3.53.4 and the viewer from 3.41.1 to 3.52.0. Versions before 3.51.3 have the [WAL-reset bug](https://www.sqlite.org/wal.html), which can corrupt a WAL database that two connections write to at the same instant. The viewer and the server share one. Each program has a test for the version.
 
 About the versions:
@@ -535,16 +404,6 @@ About the versions:
 - `modernc.org/sqlite` v1.58.0 builds with Go 1.25, which `release.yml` uses. v1.60.0 and later ask for Go 1.26, and v1.59.0 has the same SQLite.
 - `sqlite3` 6.0.1 keeps the same API, background queries and `interrupt()`. Its repository is archived, so it won't get further updates. SQLite [withdrew 3.52.0](https://www.sqlite.org/news.html) because some new features were not fully compatible with earlier releases. The case it names is an index on an expression, or on a virtual computed column, that gives a floating-point number, and the library has no such index. Its `wal.c` is identical to the fixed one in 3.51.3.
 - `sqlite3` 6.0.1 asks for Node 20.17 or later, and `release.yml` installs Node 18. Installing it with Node 18 was not tried.
-
-## 14. Tag thumbnails don't wait for tag counts
-
-Commit `b1c687a`, in the new `src/main/count-lane.ts`. It stands alone.
-
-The tag list asks for the number of files of every tag on screen. Those counts ran on the viewer's one shared connection, so tag thumbnails and everything else waited until the last count was done. Counts now have their own connection and run one at a time.
-
-Both halves are needed. `sqlite3` works on the four libuv threads that all connections share, and a statement waiting for a busy connection holds one, so four pending counts stopped the other connections too.
-
-On a large library, with a screenful of counts and thumbnails asked for at once, the thumbnails came back almost immediately instead of with the last count. The counts took about as long as before.
 
 ## 15. Writes take turns
 
@@ -585,7 +444,7 @@ Reading that library at the start took about 4 seconds. Tagging file by file too
 
 ## 17. A compact library
 
-Commits `ea22c90` `ec11cd0` `db4c5b2` `f984d59` `36161f3` `6a09ef1` `43c4915` `7e91df0` `5177d3c` `ef601e2` `30698f5` `84d26e4` `9632b0c`. Take them together, after features 5, 7, 8, 10, 11, 13, 14, 15 and 16. Nothing changes for a library until someone converts it.
+Commits `ea22c90` `ec11cd0` `db4c5b2` `f984d59` `36161f3` `6a09ef1` `43c4915` `7e91df0` `5177d3c` `ef601e2` `30698f5` `84d26e4` `9632b0c`. Take them together, after features 7, 8, 10, 13, 15 and 16. Nothing changes for a library until someone converts it.
 
 Every row of `media_tag_by_category` holds the file's full path, the tag and the category as text, and each index holds them again. In a compact library files and tags are numbers:
 
@@ -637,14 +496,6 @@ A job's whole log is kept in the library, and every log is read into memory at t
 
 The list of files a job made isn't touched. A log is kept whole while a job in the list takes it as its input, as jobs after one without a file list do.
 
-## 19. Thumbnail cleanup with the viewer open
-
-Commit `431bc58`, on its own.
-
-The cleanup opens every SQLite file in the folder of the library, in case it is another library that uses the same thumbnails, and stops at one it can't open. The viewer's folder also has databases of its browser engine, such as `DIPS`, which Chromium can keep locked while the viewer is open. The job then failed with "database is locked", and a workflow such as Library Refresh cancelled everything after it.
-
-Files with the names Chromium uses are now passed over when they can't be opened. Any other file that can't be opened still stops the run before anything is deleted.
-
 ## 20. Hard links for identical files
 
 Commits `b40854a` (uploads), `1c537e0` (the job) and `39acbca` (a step in the Library Refresh example, which needs `17b9e30` from feature 6).
@@ -669,7 +520,7 @@ Feature 21 adds an option to Ingest and the Hash step that links a file as it co
 
 ## 21. One content, many files
 
-Commits `2f354b2` (content numbers), `8a75c0c` (one result per content), `455c239` (Ingest), `0fd2195` (linking), `4da2dce` (two checkboxes on Process), `aacd623` (the Library Refresh example), `d035654` (copies in the viewer), `554bf23` (a linked file written again), `98c146e` (a new copy compared with the file it is linked to), `d6004d0` (a file written again with another end), `7eefe8e` (a name the link job replaced), `bc2338d` (every large file read to the end), `458e465` (the other names of a changed linked file), `ffc4869` (contents from an older build get their whole-file hash) and `dfcef00` (two more tests). They build on each other in that order, except that `4da2dce` applies to upstream `master` by itself; the jobs it queues are those of features 8 and 10. The others were checked on top of features 5, 6, 7, 8, 10, 11, 13 to 17 and 20.
+Commits `2f354b2` (content numbers), `8a75c0c` (one result per content), `455c239` (Ingest), `0fd2195` (linking), `4da2dce` (two checkboxes on Process), `aacd623` (the Library Refresh example), `d035654` (copies in the viewer), `554bf23` (a linked file written again), `98c146e` (a new copy compared with the file it is linked to), `d6004d0` (a file written again with another end), `7eefe8e` (a name the link job replaced), `bc2338d` (every large file read to the end), `458e465` (the other names of a changed linked file), `ffc4869` (contents from an older build get their whole-file hash) and `dfcef00` (two more tests). They build on each other in that order, except that `4da2dce` applies to upstream `master` by itself; the jobs it queues are those of features 8 and 10. The others were checked on top of features 5, 6, 7, 8, 10, 13, 15 to 17 and 20.
 
 The library has an entry for each path, and everything known about a file hangs on that path. Two files with the same bytes were tagged, scanned for faces and embedded twice, and a file that was moved or renamed came back as a new entry without its tags. With this feature the library also records which contents each file holds, so the work is done once for each contents.
 
@@ -756,7 +607,7 @@ The library has an entry for each path, and everything known about a file hangs 
 
 **`4da2dce`: Group similar files and Speed up searches on Process.** Ticked, Process queues the jobs of features 10 and 8 when its files are done, the second after the first. They are jobs of their own, with their own progress and log. One that is already waiting isn't queued twice, and nothing is queued when Process fails.
 
-**`aacd623`: the Library Refresh example** uses all of this. It needs `39acbca` from feature 20, whose step it removes. See the diagram in [feature 6](#6-workflow-ordering-examples-and-running-from-home). A workflow saved from the older example keeps its old order until it is changed in the editor.
+**`aacd623`: the Library Refresh example** uses all of this. It needs `39acbca` from feature 20, whose step it removes. See the diagram in [feature 6](#6-two-more-jobs-in-library-refresh). A workflow saved from the older example keeps its old order until it is changed in the editor.
 
 **`d035654`: copies in the viewer.** Feature 10's "exact copies" were files with the same hash and size, so two large files that start the same counted as copies. They no longer do once the Hash step has told them apart. Entries without a number are compared as before. It needs `840f663` and `222b9af` from feature 10, and changes the server and the desktop app.
 
@@ -779,7 +630,6 @@ With both set, a video or animated GIF is now left when it has played its loops 
 - **A file that reports no loops goes by the time alone**: a still picture, a sound file, a GIF of one frame or whose frames can't be read, and a video that could not be played and is shown as a picture. Waiting for their loops would stop autoplay for good.
 - **With only one of the two set, nothing changes**, except that the time starts again with each file.
 - A paused video plays no loops, so autoplay stays on it until it plays again, unless it is long enough to go by the time.
-- A clip under two seconds needs feature 23 as well: without it its loops are counted several times over and are done too early. In the web viewer a GIF needs feature 24 for the same reason.
 
 The viewers say what is on screen (`src/renderer/on-screen.ts`), because only a mounted viewer knows it:
 - **Which file.** The detail pane names the file it shows. The cursor's number is not enough: it moves under the same file while a folder is still loading, which would start the time again with every batch, and it stays when the file is deleted or the order changes. The loop count in the library's state is only set back when the cursor moves, so the loops are counted from the file's own start as well. Without a pane the cursor's number is used.
@@ -787,23 +637,7 @@ The viewers say what is on screen (`src/renderer/on-screen.ts`), because only a 
 
 Tests: `autoplay.test.tsx` for the rule and `on-screen.test.tsx` for each way a viewer ends up with nothing that loops. Each of 26 single changes to the rule and the viewers makes one of them fail. The one line in `detail.tsx` that names the file has no test in this commit; feature 25 changes the line and tests it.
 
-Run once in the web viewer of a throwaway server, with features 23 and 24, on generated files, a time of 4 seconds and 2 loops. Each still picture stayed 4 seconds, a 1.2-second video 4, a 3-second video 6, a 1-second GIF 4, a 3-second GIF 6, a GIF of one frame 4 and a 60-second video 4. With no ffprobe beside the server the frames of a GIF can't be read: both animated GIFs then stayed 7 seconds, the time the viewer's three tries take, and autoplay went on. Not run in the desktop app.
-
-## 23. Loops of a short video are counted once
-
-Commit `028f097`, on its own.
-
-The viewer counts a loop when one time update is in the last second of a video and the next is in its first second. In a video under two seconds those two windows overlap, so updates in the middle were counted too, and in one under a second every update was. Autoplay with a number of loops then left such a clip far too early: in the test, five passes through a 1.6-second clip counted six loops in place of four, and ten passes through a 0.6-second clip counted 24 in place of nine.
-
-The time now also has to have gone backwards. The check moved to `src/renderer/video-loop.ts`, with `video-loop.test.ts`.
-
-## 24. GIF loops in the web viewer
-
-Commit `09d7b00`, on its own.
-
-`POST /api/media/gif-metadata` gives a GIF's duration in seconds, as `openapi.yaml` says. The viewer times a GIF's loops in milliseconds, which is what the desktop app's own reader gives it, and the web viewer passed the server's number on as it came. Every GIF then looked a millisecond or two long: a loop was reported on every check, several hundred a second, and a number of loops set for autoplay was reached at once.
-
-The web viewer now multiplies by 1,000 (`src/renderer/platform.ts`). The server and its API are unchanged. `gif-metadata.test.ts` reads an answer through the web viewer's own code.
+Run once in the web viewer of a throwaway server on generated files, a time of 4 seconds and 2 loops. Each still picture stayed 4 seconds, a 1.2-second video 4, a 3-second video 6, a 1-second GIF 4, a 3-second GIF 6, a GIF of one frame 4 and a 60-second video 4. With no ffprobe beside the server the frames of a GIF can't be read: both animated GIFs then stayed 7 seconds, the time the viewer's three tries take, and autoplay went on. Not run in the desktop app.
 
 ## 25. Autoplay plays the look-alikes behind a picture
 
@@ -886,7 +720,7 @@ Not run: the pane showing thumbnails, HLS, files on a slow disk or a network sha
 
 ## 29. Autoplay keeps the next video ready
 
-Commit `900e4a6`, which needs feature 28, and features 12 and 23 for the lines of the video player it changes.
+Commit `900e4a6`, which needs feature 28.
 
 Loading a video ahead (feature 28) did not help its start: a player made when the file is shown has nothing to show until it has opened the file again. The video autoplay shows next now waits in the player that will show it.
 - **The player that waits** (`standby` on `Video`): the detail pane draws it beside the file on screen, with the key it will have when it is shown, so React keeps the same element. It is out of the page's flow, one pixel in size and hidden, paused and muted. While it waits it is not the player: it sends no length, time, loop, track or subtitle, starts no conversion, and stands nothing in for a file it cannot play.
